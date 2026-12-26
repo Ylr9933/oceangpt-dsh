@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Compass, Database, FileSpreadsheet, Flame, LineChart, MessageSquare, Radar, Search, ShieldCheck, Waves } from 'lucide-react';
+import { researchKinds } from '../api/agent';
 import { focusAgentChat } from '../api/client';
 import { DEFAULT_BASINS, getBasinDesc, getBasinLabel } from './BasinMap';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
@@ -109,6 +110,11 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
       },
     ];
 
+    for (const kind of researchKinds) {
+      all.push({ key:'research-' + kind, group:gAgent, label:t(('agent.kind.' + kind) as any),
+        hint:'ocean-' + kind, searchText:'ocean-' + kind + ' ' + t(('agent.method.' + kind) as any),
+        icon:ShieldCheck, run:() => patchStudio({ activeTab:'research', researchKind:kind }) });
+    }
     for (const ds of state.datasets) {
       const vars = ds.header?.variables?.map(v => v.name).join(' ') || '';
       const displayName = getDatasetDisplayName(ds);

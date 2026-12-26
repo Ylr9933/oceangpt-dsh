@@ -1,7 +1,15 @@
 {
-  "name": "oceandsh",
-  "version": "0.2.0",
-  "description": "Companion Ocean Studio, CF/NetCDF diagnostics, TEOS-10 Argo analysis, QARTOD QC, ocean extremes, forecast evaluation and OceanGraph bridge for DeepSeek Harness",
+  "name": "oceangpt-dsh",
+  "version": "0.3.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ylr9933/oceangpt-dsh.git"
+  },
+  "homepage": "https://github.com/Ylr9933/oceangpt-dsh#readme",
+  "bugs": {
+    "url": "https://github.com/Ylr9933/oceangpt-dsh/issues"
+  },
+  "description": "Explore ocean data, map NetCDF fields, evaluate forecasts and investigate scientific claims in DeepSeek Harness.",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -32,9 +40,13 @@
     "pyproject.toml",
     "cordis.patch.yml",
     "scripts",
-    "docs",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs",
+    "README_zh.md",
+    "install.cmd",
+    "install.sh",
+    "NOTICE"
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
@@ -60,7 +72,8 @@
     }
   },
   "scripts": {
-    "setup": "node scripts/setup.mjs",
+    "setup": "node scripts/setup.mjs --dev",
+    "gateway": "node scripts/oceangpt-gateway.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p client/tsconfig.json --noEmit",
     "check:english": "node scripts/verify-english.mjs",

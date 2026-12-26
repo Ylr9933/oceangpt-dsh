@@ -1,18 +1,25 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { KeyRound, MessageSquare, Search } from 'lucide-react';
-import { focusAgentChat } from '../api/client';
+import { studySources } from '../api/agent';
+import { formatToolTitle } from '../utils/formatters';
+import { oceanApi, focusAgentChat } from '../api/client';
 import { BuoyIcon, DolphinIcon, FishIcon, NauticalCompassIcon, OceanWaveIcon, SeagullIcon } from '../components/Icons';
+import { AgentDock } from '../components/AgentDock';
+import { RuntimeGate } from '../components/RuntimeGate';
 import { ActivityLog } from '../components/ActivityLog';
 import { OceanGptKeyModal } from '../components/OceanGptKeyModal';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
+  cancelStudioAction,
   closeKeyModal,
   dismissAutoSwitch,
   getStudioState,
   normalizeStudioTab,
   openKeyModal,
   patchStudio,
+  refreshStatusAndCatalog,
+  refreshWorkspace,
   connectStudio,
   openRun,
   showToast,
@@ -28,15 +35,50 @@ import { ForecastModule } from './modules/ForecastModule';
 import { ResearchModule } from './modules/ResearchModule';
 import { VisualModule } from './modules/VisualModule';
 
+function refreshRuntime() {
+  void refreshStatusAndCatalog();
+  void refreshWorkspace();
+}
+
+function RunningTask({ action }: { action: string }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const remote = ['download', 'float', 'float_search'].includes(action);
+  return <div className="oc-dirty-bar">
+    <span role="status">{remote ? t('task.network') : t('topbar.analyzing')} · {formatToolTitle('ocean_' + action, action)}</span>
+    <span className="ocean-mono">{elapsed}s</span>
+    <button type="button" className="ocean-btn ocean-btn-sm" onClick={cancelStudioAction}>{t('task.stop')}</button>
+  </div>;
+}
+
 export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessionId }: any) {
   const state = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
   const locale = useLocale();
+  const expires = state.statusInfo?.oceangpt?.verifiedUntil;
+  useEffect(() => {
+    if (!expires) return;
+    const timer = setTimeout(() => {
+      void oceanApi('config').then(oceangpt => {
+        const info = getStudioState().statusInfo;
+        if (info?.oceangpt?.verifiedUntil === expires) patchStudio({ statusInfo: { ...info, oceangpt } }, { syncToHost: false });
+      }).catch(() => {});
+    }, Math.max(0, expires - Date.now()) + 1000);
+    return () => clearTimeout(timer);
+  }, [expires]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const tabInfo = useTabInfo?.();
   const selectedSession = useSessions?.((s: any) => s.current);
   const currentSessionId = sessionId || selectedSession || undefined;
   const visible = tabInfo?.tab?.visible !== false;
-  const activeWorkspaceDir = useWorkspaces?.((w: any) => w.current?.path || w.active?.path) || '';
+  const sessionDir = useSessions?.((s: any) => s.byId?.[currentSessionId]?.cwd);
+  const workspaceDir = useWorkspaces?.((w: any) =>
+    w.items?.find((item: any) => item.sessionIds?.includes(currentSessionId))?.path
+    || w.current?.path || w.active?.path);
+  const activeWorkspaceDir = sessionDir || workspaceDir || '';
 
   useEffect(() => {
     if (visible) connectStudio(currentSessionId, activeWorkspaceDir);
@@ -118,9 +160,13 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
     if (slot && current.scopedPaths[slot] === tabScopedPath) void selectScopedDataset(slot, tabScopedPath);
   }, [visible, tabScopedPath, currentTab, state.activeSubLab, currentSessionId]);
   const tabDs = tabScopedPath ? state.datasets.find(d => d.path === tabScopedPath) : null;
-  const activeFileName = tabDs?.displayLabel && tabDs.displayLabel !== tabDs.name
+  const researchForecast = currentTab === 'research' ? studySources(state,state.lastResults.report?.summary)?.forecast.summary : undefined;
+  const focusSummary = currentTab === 'forecast' ? state.lastResults.forecast?.summary : researchForecast;
+  const studyTitle = focusSummary?.target_date && ['xihe_personal','xihe_archive','falcon_reuse'].includes(focusSummary.mode)
+    ? 'XiHe / ' + focusSummary.target_date : '';
+  const activeFileName = studyTitle || (tabDs?.displayLabel && tabDs.displayLabel !== tabDs.name
     ? tabDs.displayLabel
-    : (tabScopedPath ? tabScopedPath.split(/[\\/]/).pop() : '');
+    : (tabScopedPath ? tabScopedPath.split(/[\\/]/).pop() : ''));
   const normDir = (p?: string) => (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const baseDir = (p?: string) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p || '';
   const cwdMismatch = Boolean(activeWorkspaceDir && state.cwd && normDir(activeWorkspaceDir) !== normDir(state.cwd));
@@ -146,7 +192,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
             {activeFileName && (
               <>
                 <span className="ocean-crumbs-sep">/</span>
-                <span className="ocean-crumbs-here ocean-mono" title={tabScopedPath}>{activeFileName}</span>
+                <span className="ocean-crumbs-here ocean-mono" title={studyTitle || tabScopedPath}>{activeFileName}</span>
               </>
             )}
           </div>
@@ -159,7 +205,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
             title={t('ogpt.topbarKeyTitle', undefined, locale)}
           >
             <KeyRound size={11} />
-            <span>{t(state.statusInfo?.oceangpt?.configured ? 'ogpt.topbarKeyActive' : 'ogpt.topbarKeyFree', undefined, locale)}</span>
+            <span>{t(state.statusInfo?.oceangpt?.verified ? (state.statusInfo.oceangpt.provider === 'oceangraph' ? 'graph.direct' : 'gateway.connected') : state.statusInfo?.oceangpt?.configured ? 'ogpt.topbarKeyActive' : 'ogpt.topbarKeyFree', undefined, locale)}</span>
           </button>
           <button
             type="button"
@@ -198,7 +244,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
               title={state.liveConnected ? t('topbar.liveTitle', undefined, locale) : t('topbar.runtimeTitle', undefined, locale)}
             >
               <span className={`ocean-telemetry-dot ${state.statusInfo?.ready ? 'is-ok' : 'is-warn'}`} />
-              {state.statusInfo?.ready ? t('topbar.ready', undefined, locale) : t('topbar.connecting', undefined, locale)}
+              {t(!state.statusInfo ? 'topbar.connecting' : state.statusInfo.ready ? 'topbar.ready' : 'runtime.badge', undefined, locale)}
             </span>
           )}
         </div>
@@ -286,7 +332,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         </div>
       )}
 
-      <div className="ocean-scroll" key={currentSessionId}>
+      {state.busyAction && <RunningTask key={state.busyAction} action={state.busyAction} />}
+      <div className="ocean-scroll" key={currentSessionId + (state.cwd || '')}>
         {state.error && (
           <div role="alert" className="ocean-error-box" style={{ marginBottom: 4 }}>
             <button type="button" style={{float: 'right'}} aria-label={t('live.close')} onClick={() => patchStudio({error: null})}>×</button>
@@ -294,6 +341,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
           </div>
         )}
 
+        {state.statusInfo && !state.statusInfo.ready &&
+          <RuntimeGate statusInfo={state.statusInfo} onReady={refreshRuntime} />}
         {currentTab === 'data' && <DataModule state={state} ctx={ctx} />}
         {currentTab === 'visual' && <VisualModule state={state} ctx={ctx} />}
         {currentTab === 'analysis' && <AnalysisModule state={state} ctx={ctx} />}
@@ -301,6 +350,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         <div hidden={currentTab !== 'research'}><ResearchModule state={state} ctx={ctx} /></div>
       </div>
 
+      <AgentDock key={JSON.stringify([state.sessionId, state.cwd])} state={state} ctx={ctx} />
       {paletteOpen && <OceanPalette state={state} ctx={ctx} onClose={() => setPaletteOpen(false)} />}
       {state.keyModalOpen && <OceanGptKeyModal config={state.statusInfo?.oceangpt} onClose={() => closeKeyModal()} />}
     </div>

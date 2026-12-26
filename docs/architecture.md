@@ -1,6 +1,6 @@
-# OceanDSH Architecture
+# OceanGPT Architecture
 
-OceanDSH follows a strict four-layer modular design so scientific logic, DSH host integration, and UI surfaces evolve independently.
+OceanGPT follows a strict four-layer modular design so scientific logic, DSH host integration, and UI surfaces evolve independently.
 
 ```
 client/ (React 19 + TypeScript -> esbuild CJS bundle)
@@ -12,7 +12,7 @@ client/ (React 19 + TypeScript -> esbuild CJS bundle)
 src/ (DSH Cordis Host Plugin, ESM)
   ├── index.js              Composition root & lifecycle cleanup
   ├── runtime/              Python subprocess bridge, one-click bootstrapper, workspace scanner
-  ├── tools/                22 tool schemas, scientist and live context prompts, 6 native skills, presentationMeta
+  ├── tools/                24 tool schemas, task routing and live context prompts, 8 native skills, presentationMeta
   └── api/                  HTTP handlers, server-sent events, run ledger and artifact streaming
 
 python/oceandsh/ (Independent Scientific Package)
@@ -36,3 +36,7 @@ Workspace scans and background previews avoid hashing and computing full statist
 
 - **Add a new diagnostic**: Place pure numerical logic under `python/oceandsh/science/`, register its action in `python/oceandsh/engine.py`, expose its schema in `src/tools/catalog.js`, and add a visual control in the relevant `client/studio/` view.
 - **UI containment rule**: Never register into `sidebar.panellist` or `main` slots — Ocean Studio stays strictly companion-docked beside the active chat transcript.
+
+## Unified service boundary
+
+Both DSH tool execution and Studio requests call src/runtime/ocean-services.js. It selects local Python tools, local evidence files, the OceanGraph CLI or a verified gateway. Service configuration and capability negotiation stay in the Node host. A single client credential targets one explicit gateway origin. The optional scripts/oceangpt-gateway.mjs forwards requests using separate upstream credentials. See the [wire contract and deployment notes](gateway.md).

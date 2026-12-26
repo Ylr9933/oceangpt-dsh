@@ -27,6 +27,10 @@ function buildEnv(action) {
     PYTHONPATH: join(PLUGIN_ROOT, 'python'),
     PATH: `${pathPrefix}${basePath}`,
   };
+  delete env.OCEANGPT_API_KEY;
+  delete env.OCEANGPT_CONFIG_PATH;
+  delete env.OCEANGPT_GATEWAY_KEY;
+  delete env.OCEANGPT_FORECAST_KEY;
   if (action !== 'oceangraph') {
     delete env.OCEANGRAPH_API_KEY;
     delete env.OCEANGRAPH_LLM_API_KEY;
@@ -86,7 +90,7 @@ async function runViaChildProcess(executable, argv, cwd, stdinData, env, signal)
 }
 
 /**
- * Execute an OceanDSH Python engine action via DSH subprocess service or Node fallback.
+ * Execute an OceanGPT Python engine action via DSH subprocess service or Node fallback.
  */
 export async function executePythonAction(subprocess, action, params = {}, options = {}) {
   const cwd = options.cwd || process.cwd();

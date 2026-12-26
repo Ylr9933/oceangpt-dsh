@@ -1,4 +1,4 @@
-"""Central action router for the OceanDSH Python scientific engine."""
+"""Central action router for the OceanGPT Python scientific engine."""
 
 from __future__ import annotations
 
@@ -95,5 +95,5 @@ def dispatch_action(action: str, params: dict[str, Any], cwd: str | Path | None 
     """Dispatch an engine action safely and return structured result."""
     handler = ACTION_MAP.get(action)
     if not handler:
-        raise ValueError(f"Unknown OceanDSH action '{action}'. Available: {sorted(ACTION_MAP)}")
+        raise ValueError(f"Unknown OceanGPT action '{action}'. Available: {sorted(ACTION_MAP)}")
     return handler(params, cwd)

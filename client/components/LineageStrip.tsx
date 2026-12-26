@@ -52,6 +52,7 @@ function runChipLabel(run: OceanRunEntry, locale: any): string {
     case 'inspect':
       return t('hist.act.inspect', undefined, locale);
     case 'plot': {
+      if (s.kind === 'monthly_sst') return t('fmt.plotKind.monthly_sst');
       const k = s.kind === 'currents'
         ? t('fmt.plotKind.currents', undefined, locale)
         : s.kind === 'section'
@@ -66,6 +67,8 @@ function runChipLabel(run: OceanRunEntry, locale: any): string {
     case 'events':
       return `${t('hist.act.events', undefined, locale)}${v ? ` · ${v}` : ''}`;
     case 'forecast':
+      if (s.mode === 'result') return [s.model, s.variable, '+' + s.lead_days + 'd'].join(' / ');
+      if (s.mode === 'backtest') return t('bt.result');
       return `${t('hci.act.forecast', undefined, locale)}${s.lead_days ? ` ${s.lead_days}d` : ''}`;
     case 'evaluate':
       return `${t('hci.act.evaluate', undefined, locale)}${s.best_rmse_model ? ` · ${s.best_rmse_model}` : ''}`;

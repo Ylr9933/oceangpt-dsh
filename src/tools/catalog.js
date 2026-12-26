@@ -1,3 +1,6 @@
+import { studySpec } from './study.js';
+import { researchSpec } from './research.js';
+
 const str = { type: 'string', minLength: 1 };
 const num = { type: 'number' };
 const int = { type: 'integer', minimum: 0 };
@@ -13,7 +16,7 @@ const bboxProp = {
 
 export const TOOL_SPECS = {
   health: {
-    description: 'Check OceanDSH scientific Python dependencies (xarray, netCDF4, gsw, cmocean, matplotlib, oceangraph).',
+    description: 'Check OceanGPT scientific Python dependencies (xarray, netCDF4, gsw, cmocean, matplotlib, oceangraph).',
     properties: {},
     required: [],
   },
@@ -104,10 +107,10 @@ export const TOOL_SPECS = {
     required: ['path'],
   },
   plot: {
-    description: 'Render publication-grade PNG + PDF ocean figures using cmocean colormaps: spatial map, current quiver vectors, vertical cross-section, or time series.',
+    description: 'Render publication-grade PNG + PDF ocean figures using cmocean colormaps: spatial map, current quiver vectors, vertical cross-section, time series, or monthly_sst (path=directory or file, calendar year-month maps grouped by source and grid, PDF + NetCDF + CSV).',
     properties: {
       path: str,
-      kind: { type: 'string', enum: ['map', 'currents', 'section', 'timeseries'], default: 'map' },
+      kind: { type: 'string', enum: ['map', 'currents', 'section', 'timeseries', 'monthly_sst'], default: 'map' },
       variable: str,
       u_var: str,
       v_var: str,
@@ -158,12 +161,14 @@ export const TOOL_SPECS = {
     required: ['path'],
   },
   forecast: {
-    description: 'Produce a daily persistence baseline NetCDF using only the specified time slice (default last). No learned inference. Use ocean_evaluate for aligned hindcasts.',
+    description: 'Use mode=xihe_personal for self-hosted Falcon XiHe CPU output (2019-01-01, 3 days only, SST plus four maps), same bounds and Baltic preset as archive. Use mode=xihe_archive for real historical OceanBench XiHe forecasts from Tuesday initializations in 2023-2024, init_date YYYY-MM-DD, lead_days 1-10, bbox [west,south,east,north]. For the masked Baltic preset set region=baltic with [9,53,31,66]. Returns NetCDF and four maps. For explicit Falcon requests only: falcon_status checks SSH and retrieval configuration. falcon_reuse validates cached XiHe output and renders regional charts and statistics with init_date (YYYY-MM-DD), lead_days (1-10), bbox [west,south,east,north]. Never starts inference. Verified gateway: query existing products with mode=query, model, bbox, variable and lead_days. List session jobs with mode=jobs, poll mode=job then download mode=result using job_id. Only Studio submits new inference. Local: provide path and variable to produce a daily persistence baseline NetCDF using only the specified time slice (default last). No learned inference. Set mode=backtest to score rolling persistence at each exact day against later historical fields and export CSV. Use ocean_evaluate for aligned hindcasts.',
     properties: {
       path: str, variable: str, time_index: int,
+      mode: { type: 'string', enum: ['persistence', 'backtest', 'falcon_status', 'falcon_reuse', 'xihe_archive', 'xihe_personal', 'query', 'job', 'jobs', 'result'] },
+      init_date: { type:'string', description:'REQUIRED in xihe_personal, xihe_archive and falcon_reuse. Initialization date YYYY-MM-DD supplied by the user.' }, region: { type:'string',enum:['baltic'] }, model: { type: 'string', enum: ['xihe', 'wenhai'] }, bbox: bboxProp, job_id: str,
       lead_days: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
     },
-    required: ['path', 'variable'],
+    required: [],
   },
   evaluate: {
     description: 'Evaluate multi-model ocean forecasts/hindcasts against observations using common-mask pairing and area weights (Bias, MAE, RMSE, cRMSE, r, ACC, Skill Score) plus polar Taylor Diagram.',
@@ -233,22 +238,26 @@ export const TOOL_SPECS = {
     required: ['manifests'],
   },
   oceangraph: {
-    description: 'Bridge to OceanGraph knowledge retrieval for peer-reviewed papers, maritime events, evidence grounding, or XiHe forecast NetCDF inspection.',
+    description: 'Choose provider=index for offline public evidence. Use provider=public for fresh public searches with short non-confidential English keywords only (Crossref, Europe PMC, WHOI, NASA), indexed locally and normalized with OceanGraph. Include end_date for forecast-time searches. Omit provider for the active service. Bridge to OceanGraph knowledge retrieval for peer-reviewed papers, maritime events, evidence grounding, or XiHe forecast NetCDF inspection.',
     properties: {
       mode: { type: 'string', enum: ['status', 'search_papers', 'search_events', 'search_evidence', 'forecast_inspect', 'xihe_forecast_inspect'], default: 'status' },
-      query: str,
+      query: {type:'string',description:'REQUIRED for all three searches. Topic keywords go in query.'},
+      provider: { type: 'string', enum: ['gateway', 'cli', 'public', 'index'] },
       top_k: int,
       start_date: str,
       end_date: str,
-      path: str,
-      evidence_path: str,
+      path: {type:'string',description:'Only a NetCDF file for forecast_inspect. Omit when searching.'},
+      evidence_path: {type:'string',description:'Optional local evidence JSON file. Omit for search.'},
     },
     required: ['mode'],
   },
+  study: studySpec,
+  research: researchSpec,
   studio_focus: {
-    description: 'Synchronize Ocean Studio right-sidebar map, study region bbox, active dataset, depth/time slice, NASA SST overlay, or active tab so the scientist sees updates live.',
+    description: 'Synchronize Ocean Studio right-sidebar map, study region bbox, active dataset, depth/time slice, NASA SST overlay, or active tab so the scientist sees updates live. Pass run_id alone to redisplay a recent or pinned result without recomputing.',
     properties: {
       tab: { type: 'string', enum: ['data', 'visual', 'analysis', 'forecast', 'research', 'observatory', 'reports'] },
+      run_id: str,
       sub_lab: { type: 'string', enum: ['schema', 'plots', 'quality', 'argo', 'extremes', 'evaluate'] },
       bbox: bboxProp,
       active_path: str,

@@ -119,62 +119,18 @@ p90 = np.array([np.nanpercentile(vals[np.minimum(np.abs(doy - d), 365 - np.abs(d
 exceed = vals > p90[np.clip(doy - 1, 0, 364)]
 print(f"Days above P90 threshold: {{int(np.sum(exceed))}} / {{len(vals)}}")
 ''',
-    "monthly_sst": '''"""Batch-load all local NetCDF files in the workspace and plot monthly mean SST."""
+    "monthly_sst": '''"""Run with the OceanGPT scientific environment from the data directory."""
 from pathlib import Path
-import cmocean
-import matplotlib.pyplot as plt
-import numpy as np
-import xarray as xr
-from oceandsh.core.validation import open_netcdf_dataset
-from oceandsh.plotting.coastlines import draw_land_mask
+from shutil import copyfile
+from oceandsh.plotting.monthly import monthly_sst
 
-nc_files = sorted(
-    p for p in Path(".").rglob("*.nc")
-    if ".venv" not in p.parts and "node_modules" not in p.parts and not p.name.startswith("qc_")
-)
-if not nc_files:
-    raise FileNotFoundError("No NetCDF (.nc) files found in the current directory.")
-
-datasets = []
-for p in nc_files:
-    ds = open_netcdf_dataset(p)
-    if "{variable}" in ds.data_vars and "{time}" in ds["{variable}"].dims:
-        da = ds["{variable}"]
-        for zdim in {z_tuple}:
-            if zdim in da.dims:
-                da = da.isel({{zdim: 0}})
-        datasets.append(da.load())
-    ds.close()
-
-if not datasets:
-    raise ValueError("No NetCDF files contained variable '{variable}' with a '{time}' dimension.")
-
-combined = xr.concat(datasets, dim="{time}").sortby("{time}")
-monthly = combined.groupby("{time}.month").mean(dim="{time}", skipna=True)
-months = [int(m) for m in monthly["month"].values]
-print(f"Combined {{len(datasets)}} file(s), {{combined.sizes['{time}']}} time steps across months: {{months}}")
-
-ncols = min(4, len(months))
-nrows = int(np.ceil(len(months) / ncols))
-fig, axes = plt.subplots(nrows, ncols, figsize=(4.2 * ncols, 3.4 * nrows), squeeze=False)
-vmin = float(np.nanpercentile(monthly.values, 2))
-vmax = float(np.nanpercentile(monthly.values, 98))
-mesh = None
-for idx, m in enumerate(months):
-    ax = axes[idx // ncols][idx % ncols]
-    sl = monthly.sel(month=m)
-    lons = sl["{lon}"].values
-    lats = sl["{lat}"].values
-    mesh = ax.pcolormesh(lons, lats, sl.values, shading="auto", cmap=cmocean.cm.thermal, vmin=vmin, vmax=vmax)
-    draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
-    ax.set_title(f"Month {{m:02d}}")
-for idx in range(len(months), nrows * ncols):
-    axes[idx // ncols][idx % ncols].set_visible(False)
-if mesh is not None:
-    fig.colorbar(mesh, ax=axes.ravel().tolist(), shrink=0.88, label="{variable} [°C]")
-fig.suptitle("Monthly Mean Sea Surface Temperature", fontweight="bold")
-plt.savefig("monthly_mean_sst.png", dpi=240, bbox_inches="tight")
-plt.savefig("monthly_mean_sst.pdf", bbox_inches="tight")
+# Keep distinct years, products and native grids separate.
+result = monthly_sst({{"path": ".", "kind": "monthly_sst", "variable": {monthly_variable}}}, Path.cwd())
+print(result["summary"])
+for key, extension in [("figure_png", "png"), ("figure_pdf", "pdf")]:
+    target = Path("monthly_mean_sst_" + result["manifest"]["run_id"] + "." + extension)
+    copyfile(result["artifacts"][key], target)
+    print(target)
 ''',
     "forecast_eval": '''"""Area-weighted multi-model ocean forecast evaluation with common mask."""
 import numpy as np
@@ -262,9 +218,15 @@ thresh = p90_doy(min(doy, 365));
 exceed = sst(:) > thresh(:);
 fprintf('Exceedance days above seasonal P90 = %d / %d\\n', sum(exceed), numel(sst));
 """,
-    "monthly_sst": """% Batch-load NetCDF files and compute monthly mean SST in MATLAB
-files = dir('**/*.nc');
-fprintf('Found %d NetCDF files.\\n', numel(files));
+    "monthly_sst": """% MATLAB bridge: set pyenv to the OceanGPT Python environment.
+% Ensure the plugin python/ directory is on py.sys.path.
+engine = py.importlib.import_module('oceandsh.plotting.monthly');
+params = py.dict(pyargs('path', '.', 'kind', 'monthly_sst', 'variable', '{mat_monthly_var}'));
+result = engine.monthly_sst(params, pwd);
+disp(result{{'summary'}})
+files = result{{'artifacts'}};
+imshow(imread(char(files{{'figure_png'}})))
+disp(files{{'figure_pdf'}})
 """,
     "forecast_eval": """% Area-weighted forecast Bias and RMSE in MATLAB
 ncfile = '{path}';
@@ -358,6 +320,8 @@ def render_code_pair(params: dict[str, Any], cwd: str | Path | None = None) -> d
     z_candidates = tuple(dict.fromkeys([str(params.get("depth_name") or detected.get("depth") or "depth"), "depth", "zlev", "deptht", "lev"]))
     ctx_vars = {
         "path": display_path,
+        "monthly_variable": repr(params.get("variable") or None),
+        "mat_monthly_var": str(params.get("variable") or "").replace("\x27", "\x27\x27"),
         "variable": str(params.get("variable") or detected.get("variable") or "sst"),
         "lat": str(params.get("lat_name") or detected.get("lat") or "lat"),
         "lon": str(params.get("lon_name") or detected.get("lon") or "lon"),
@@ -465,11 +429,11 @@ def _diagnose_execution_failure(stderr: str, timed_out: bool) -> dict[str, Any]:
     elif "ModuleNotFoundError" in err_type:
         if "cartopy" in stderr.lower():
             hints.append(
-                "Cartopy is not bundled in OceanDSH. Use matplotlib with cmocean and "
+                "Cartopy is not bundled in OceanGPT. Use matplotlib with cmocean and "
                 "oceandsh.plotting.coastlines.draw_land_mask(ax, lon_min, lon_max, lat_min, lat_max) for offline Natural Earth 50m coastlines."
             )
         else:
-            hints.append("Only packages in the OceanDSH scientific environment (numpy, scipy, xarray, netCDF4, h5netcdf, gsw, cmocean, pandas, matplotlib) are guaranteed.")
+            hints.append("Only packages in the OceanGPT scientific environment (numpy, scipy, xarray, netCDF4, h5netcdf, gsw, cmocean, pandas, matplotlib) are guaranteed.")
     elif "ValueError" in err_type or "IndexError" in err_type:
         hints.append("Check array dimensions or empty NaN/QC masks after filtering (ensure valid levels or finite grid points remain).")
     else:

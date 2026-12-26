@@ -6,11 +6,35 @@ import base64
 import html
 from importlib.metadata import PackageNotFoundError, version as pkg_version
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from ..core.provenance import create_run_dir, verify_manifest, write_manifest
 from ..plotting.style import format_units
+
+def _chart_caption(filename, summary, heading):
+    if summary.get('mode') not in {'xihe_archive', 'xihe_personal'}:
+        return heading
+    fields = {
+        'sst.png': ('sst', 'Sea surface temperature'),
+        'macro.png': ('thetao', 'Near-surface potential temperature'),
+        'salinity.png': ('so', 'Near-surface salinity'),
+        'dynamics.png': ('speed', 'Surface current speed'),
+        'height.png': ('zos', 'Sea surface height'),
+    }
+    if filename not in fields:
+        return heading
+    key, title = fields[filename]
+    row = next((r for r in summary['fields'] if r['field'] == key), None)
+    if not row or row.get('north') is None or row.get('south') is None:
+        return title + ' | Insufficient marine coverage for a north/south comparison.'
+    north, south = row['north'], row['south']
+    delta = south - north
+    return (f"{title} | {summary['target_date']} | North {north:g}, south {south:g} {row['unit']}. "
+            f"South minus north {delta:+.5f} {row['unit']} across {row['valid_count']:,} valid cells."
+            + (' Arrows indicate direction only.' if key == 'speed' else ''))
+
 
 SECTION_ORDER: dict[str, int] = {
     "inspect": 10,
@@ -131,9 +155,10 @@ def _render_variables_table(variables: list[Any]) -> tuple[list[str], str]:
 
 def _oceandsh_version() -> str:
     try:
-        return pkg_version("oceandsh")
+        return pkg_version("oceangpt-dsh")
     except PackageNotFoundError:
-        return "0.2.0"
+        from oceandsh import __version__
+        return __version__
 
 
 def _encode_png_data_uri(path: Path) -> str:
@@ -175,9 +200,11 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         verified_entries.append(res)
         m = res["manifest"]
         act = m.get("action")
-        if act in {"inspect", "plot", "quality", "summary", "events", "argo", "evaluate", "subset", "forecast"}:
+        if (m.get("source") or {}).get("origin") not in {"gateway", "falcon", "oceanbench"} and (m.get("params") or {}).get("mode") not in {"falcon_status", "falcon_reuse", "xihe_archive", "xihe_personal"} and act in {"inspect", "plot", "quality", "summary", "events", "argo", "evaluate", "subset", "forecast"}:
             args = dict(m.get("params") or {})
-            if m.get("inputs"):
+            if args.get("kind") == "monthly_sst":
+                args["input_files"] = [item["path"] for item in m["inputs"]]
+            elif m.get("inputs"):
                 args["path"] = m["inputs"][0]["path"]
             recipes.append(f"dispatch_action({act!r}, {args!r})")
         for out in m.get("outputs", []):
@@ -191,7 +218,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 
     if recipes:
         code_evidence.append({
-            "title": "Replay recorded analysis parameters in OceanDSH",
+            "title": "Replay recorded analysis parameters in OceanGPT",
             "language": "python",
             "code": "from oceandsh.engine import dispatch_action\n\n" + "\n".join(recipes),
         })
@@ -205,6 +232,25 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         md_lines.extend(["", "## Research Notes", "", notes])
 
     html_sections: list[str] = []
+    research = params.get("research")
+    if research:
+        if not all_verified:
+            raise ValueError("Evidence files changed. Recompute or reselect the affected runs before saving findings.")
+        source_ids = {entry["manifest"]["run_id"] for entry in verified_entries}
+        md_lines.extend(["", "## Findings", ""])
+        items = []
+        for finding in research["findings"]:
+            ids = finding["run_ids"]
+            if not ids or not set(ids).issubset(source_ids):
+                raise ValueError("A finding refers to an unknown source run.")
+            status, statement = finding["assessment"], finding["statement"]
+            refs = " ".join(f"<a href='#source-{html.escape(r)}'>{html.escape(r)}</a>" for r in ids)
+            items.append(f"<li><strong>{html.escape(status)}</strong> {html.escape(statement)}<br>{refs}</li>")
+            md_lines.extend([f"- **{status}** {statement}", "  - " + ", ".join(ids)])
+        caveat = research["limitations"]
+        md_lines.extend(["", "## Limitations", "", caveat])
+        html_sections.append("<section class='card'><h2>Findings</h2><ol>" + "".join(items)
+                             + f"</ol><h3>Limitations</h3><p>{html.escape(caveat)}</p></section>")
     figure_count = 0
 
     # Order sections logically for scientific reading instead of raw reverse-chronological order
@@ -240,6 +286,21 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         extra_json_fields: dict[str, Any] = {}
         for k, v in summary.items():
             if k in {"figure_png", "figure_pdf", "overlay_png", "python_path", "matlab_path", "report_md", "report_html", "ts_figure_png", "ts_figure_pdf"}:
+                continue
+            if ((k == "fields" and summary.get("mode") in {"falcon_reuse", "xihe_archive", "xihe_personal"}) or k == "by_lead" or (k == "groups" and summary.get("kind") == "monthly_sst")) and isinstance(v, list):
+                title_text, columns = (("Rolling persistence verification", ["lead_days", "starts", "n_paired", "bias", "mae", "rmse"])
+                                       if k == "by_lead" else ("Monthly SST coverage", ["group", "synthetic", "start", "end", "months", "samples", "duplicates"]))
+                if k == "fields":
+                    title_text, columns = "XiHe regional statistics", ["field", "unit", "valid_count", "min", "mean", "max"]
+                    if summary.get("mode") in {"xihe_archive","xihe_personal"}:
+                        columns.extend(["north","south"])
+                values = [[str(row.get(col, "")) for col in columns] for row in v]
+                structured_md.extend(["", "### " + title_text, "", "| " + " | ".join(columns) + " |",
+                                      "|" + "---|" * len(columns), *["| " + " | ".join(row) + " |" for row in values]])
+                table = "<tr>" + "".join(f"<th>{col}</th>" for col in columns) + "</tr>"
+                for row in values:
+                    table += "<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
+                structured_html.append(f"<h3>{title_text}</h3><table>{table}</table>")
                 continue
             if action == "evaluate" and k == "models" and isinstance(v, dict):
                 t_md, t_html = _render_models_table(v)
@@ -285,10 +346,15 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             p = Path(out["path"])
             if p.suffix.lower() == ".png" and p.name != "overlay.png" and p.is_file():
                 figure_count += 1
-                md_lines.extend(["", f"![{p.name}]({p.as_posix()})"])
+                caption = _chart_caption(p.name, summary, heading)
+                try:
+                    link = Path(os.path.relpath(p, run_dir)).as_posix()
+                except ValueError:
+                    link = p.as_uri()
+                md_lines.extend(["", caption, "", f"![{p.name}](<{link}>)"])
                 uri = _encode_png_data_uri(p)
                 figs_html.append(
-                    f'<figure><img src="{uri}" alt="{html.escape(p.name)}"/><figcaption>{html.escape(heading)}</figcaption></figure>'
+                    f'<figure><img src="{uri}" alt="{html.escape(p.name)}"/><figcaption>{html.escape(caption)}</figcaption></figure>'
                 )
 
         if m.get("warnings"):
@@ -300,7 +366,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 
         kv_table = f"<table><tbody>{''.join(rows_html)}</tbody></table>" if rows_html else ""
         html_sections.append(
-            f"<section class='card'><h2>{idx}. {html.escape(heading)} <span>{html.escape(m.get('created_utc', '')[:19])}</span></h2>"
+            f"<section class='card' id='source-{html.escape(run_id)}'><h2>{idx}. {html.escape(heading)} <span>{html.escape(m.get('created_utc', '')[:19])}</span></h2>"
             f"<p class='run-meta'>{html.escape(run_id)}</p>"
             f"{kv_table}{''.join(structured_html)}"
             f"{''.join(figs_html)}{warn_html}{appendix_html}</section>"
@@ -311,7 +377,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         cit_items = []
         for c in citations:
             c_title = c.get("title") or c.get("id") or "Untitled source"
-            c_meta = f"{c.get('year', '')} {c.get('source', '')}".strip()
+            c_meta = ' / '.join(str(v) for v in (c.get('date') or c.get('year'), c.get('source'), c.get('evidence_level')) if v)
             c_url = str(c.get("url") or "")
             if not c_url and c.get("doi"):
                 c_url = f"https://doi.org/{c['doi']}"
@@ -346,6 +412,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>{html.escape(title)}</title>
 <style>
   body {{ font-family: "Avenir Next Rounded", "Nunito", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif; color: #0b334f; background-color: #f2f9fb; background-image: radial-gradient(rgba(11, 51, 79, 0.11) 1.3px, transparent 1.3px); background-size: 24px 24px; margin: 0; padding: 32px; line-height: 1.58; }}
@@ -376,13 +443,27 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
   .code-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: #d5f0fa; border-bottom: 1.5px solid #0b334f; font-size: 12px; font-weight: 700; }}
   .badge {{ background: #7fe0d8; border: 1px solid #0b334f; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: monospace; }}
   pre {{ margin: 0; padding: 12px 14px; background: #0f172a; color: #e2e8f0; overflow-x: auto; font-size: 12px; line-height: 1.5; }}
+  .wrap {{ overflow-wrap: anywhere; }}
+  figcaption {{ color: #265268; font-variant-numeric: tabular-nums; }}
+  @media (max-width: 680px) {{
+    body {{ padding: 10px; }}
+    .card, header {{ padding: 12px; }}
+    .card h2 {{ flex-wrap: wrap; gap: 6px; }}
+    table {{ display: block; overflow-x: auto; }}
+    figure {{ margin: 16px 0; }}
+  }}
+  @media print {{
+    body {{ background: white; padding: 0; }}
+    header, .card {{ box-shadow: none; border: none; }}
+    figure, tr {{ break-inside: avoid; }}
+  }}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>{html.escape(title)}</h1>
-    <div class="meta">Compiled by OceanDSH v{html.escape(_oceandsh_version())} | Analyses: {len(verified_entries)} | Figures: {figure_count} | Code Evidence: {len(code_evidence)} | Integrity: {'Verified' if all_verified else 'Check caveats'}</div>
+    <div class="meta">Compiled by OceanGPT v{html.escape(_oceandsh_version())} | Analyses: {len(verified_entries)} | Figures: {figure_count} | Code Evidence: {len(code_evidence)} | Integrity: {'Verified' if all_verified else 'Check caveats'}</div>
     {f'<p>{html.escape(notes)}</p>' if notes else ''}
   </header>
   {''.join(html_sections)}
@@ -395,6 +476,8 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 
     summary = {
         "title": title,
+        **({"research": research} if research else {}),
+        "source_run_ids": [entry["manifest"]["run_id"] for entry in verified_entries],
         "manifest_count": len(verified_entries),
         "figure_count": figure_count,
         "code_evidence_count": len(code_evidence),

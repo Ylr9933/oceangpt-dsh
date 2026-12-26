@@ -108,7 +108,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         attrs={
             "title": "SYNTHETIC South China Sea Geostrophic & 3D Thermal Field (NOT real observations)",
             "Conventions": "CF-1.10",
-            "institution": "OceanDSH Benchmark Suite",
+            "institution": "OceanGPT Benchmark Suite",
         },
     )
     field_path = save_netcdf_dataset(field_ds, bench_dir / "scs_synthetic_field.nc")
@@ -227,7 +227,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         outputs=[field_path, argo_path, mhw_path, eval_path],
         summary=summary,
         warnings=warnings,
-        source_meta={"origin": "benchmark", "provider": "OceanDSH Synthetic Benchmark"},
+        source_meta={"origin": "benchmark", "provider": "OceanGPT Synthetic Benchmark"},
     )
     return {
         "action": "sample",

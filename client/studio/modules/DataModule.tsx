@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, MessageSquare, Play, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { focusAgentChat, sendToAgent } from '../../api/client';
 import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../../components/BasinMap';
 import { BuoyIcon, FishIcon, OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
 import { LineageStrip } from '../../components/LineageStrip';
-import { RuntimeGate } from '../../components/RuntimeGate';
 import { formatHeaderBadge, t, useLocale } from '../../i18n';
 import {
   DiscoveredFloat,
@@ -56,11 +55,14 @@ function getDateWindow(preset: 'may2024' | 'summer2024' | 'year2023' | 'year2025
 
 export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
-  const [sourceChoice, setSourceChoice] = useState<AcquireChoice>('oisst');
-  const [oisstVar, setOisstVar] = useState('sst');
-  const [datePreset, setDatePreset] = useState<'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30' | 'custom'>('may2024');
-  const [startDate, setStartDate] = useState('2024-05-01');
-  const [endDate, setEndDate] = useState('2024-05-15');
+  const [sourceChoice, setSourceChoice] = useState<AcquireChoice>(state.dataSelection?.source || 'oisst');
+  const [oisstVar, setOisstVar] = useState(state.dataSelection?.variable || 'sst');
+  const [datePreset, setDatePreset] = useState<'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30' | 'custom'>(state.dataSelection?.preset || 'may2024');
+  const [startDate, setStartDate] = useState(state.dataSelection?.start || '2024-05-01');
+  const [endDate, setEndDate] = useState(state.dataSelection?.end || '2024-05-15');
+  useEffect(() => {
+    patchStudio({ dataSelection: { source:sourceChoice, variable:oisstVar, start:startDate, end:endDate, preset:datePreset } });
+  }, [sourceChoice, oisstVar, startDate, endDate, datePreset]);
   const [customDatesOpen, setCustomDatesOpen] = useState(false);
   const [repoFilter, setRepoFilter] = useState<RepoFilter>('core');
   const [repoQuery, setRepoQuery] = useState('');
@@ -74,6 +76,10 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     String(state.bbox[0]), String(state.bbox[1]), String(state.bbox[2]), String(state.bbox[3]),
   ]);
 
+  useEffect(() => {
+    setBoundDraft([String(state.bbox[0]), String(state.bbox[1]), String(state.bbox[2]), String(state.bbox[3])]);
+  }, [state.bbox.join(',')]);
+
   function toggleMapCollapsed() {
     setMapCollapsed(prev => {
       const next = !prev;
@@ -83,7 +89,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   }
 
   function applyExactBounds() {
-    const vals = boundDraft.map(v => Number(v.trim()));
+    const vals = boundDraft.map(v => v.trim() ? Number(v) : NaN);
     if (vals.length !== 4 || !vals.every(Number.isFinite)) {
       showToast(t('hci.boundsInvalid', undefined, locale));
       return;
@@ -102,6 +108,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [west, south, east, north] = state.bbox;
   const estimate = Math.ceil((east-west)*4) * Math.ceil((north-south)*4) * 4 * days;
   const ready = Boolean(state.statusInfo?.ready);
+  const tooLarge = (Math.floor((east-west)*4)+2) * (Math.floor((north-south)*4)+2) * days > 64_000_000;
   const activePreset = DEFAULT_BASINS.find(b => b.id === state.selectedBasinId);
   const workspaceTitle = useMemo(() => {
     if (!state.cwd) return t('atlas.activeWorkspace', undefined, locale);
@@ -163,7 +170,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     }
   }
 
-  async function runOneClickAcquire() {
+  async function runOneClickAcquire(short = false) {
     if (sourceChoice === 'benchmark') {
       await runOneClickBenchmark();
       return;
@@ -173,11 +180,13 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
         showToast(t('live.invalidDates', undefined, locale));
         return;
       }
+      const until = short ? new Date(Date.parse(startDate) + 6 * 86400000).toISOString().slice(0,10) : endDate;
+      if (short) { setEndDate(until); applyDatePreset('custom'); }
       const r = await executeStudioAction('download', {
         dataset: 'noaa_oisst_v21',
         bbox: state.bbox,
         start: startDate,
-        end: endDate,
+        end: until,
         variable: oisstVar,
       });
       const dlPath = r?.summary?.output_path || r?.summary?.path || r?.artifacts?.dataset_nc;
@@ -193,7 +202,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
       return;
     }
     const sent = await sendToAgent(ctx, state.sessionId, t('v5.data.skillPrompt', { bbox: state.bbox.join(', ') }, locale), { autoSend: true });
-    showToast(sent.ok ? t('v5.data.toastStagedSkill', undefined, locale) : (sent.error || t('toast.noSession', undefined, locale)));
+    showToast(sent.sent ? t('toast.askedAgent') : sent.ok ? t('toast.stagedPrompt') : (sent.error || t('toast.noSession', undefined, locale)));
   }
 
   async function handleSelectFloat(fl: DiscoveredFloat) {
@@ -291,9 +300,21 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {state.statusInfo && !ready && <RuntimeGate statusInfo={state.statusInfo} onReady={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }} />}
-
-      {/* OceanGPT 3 Core Skills Quick-Start */}
+      <div className="oc-card">
+        <div className="oc-card-b">
+          <strong>{t('atlas.localTitle')}</strong>
+          <div className="ocean-muted">{t('atlas.localNote')}</div>
+          <div className="ocean-row">
+            <button type="button" className="ocean-btn ocean-btn-primary" disabled={!ready || !!state.busyAction} onClick={() => void runOneClickBenchmark()}>
+              <Play size={12}/>{t('atlas.demoPlot')}
+            </button>
+            <button type="button" className="ocean-btn" disabled={!ready || !!state.busyAction} onClick={() => void executeStudioAction('plot', {kind:'monthly_sst', path:'.'})}>
+              {t('atlas.runMonthly')}
+            </button>
+          </div>
+        </div>
+      </div>
+      {/* Example tasks */}
       <div className="oc-card">
         <div className="oc-card-h">
           <button
@@ -488,6 +509,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 ))}
               </div>
               <div className="ocean-muted">{days > 0 ? startDate + ' → ' + endDate + ' · ' + t('live.estimate') + ' ≈ ' + formatDatasetSize(estimate) : t('live.invalidDates')}</div>
+              {tooLarge && <div role="alert" className="ocean-warning-box">{t('atlas.tooLarge')}</div>}
               {customDatesOpen && (
                 <div className="ocean-row">
                   <div className="ocean-field">
@@ -507,13 +529,17 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
             <button
               type="button"
               className="ocean-btn ocean-btn-primary"
-              disabled={(sourceChoice === 'oisst' && !(days > 0)) || (sourceChoice !== 'skill' && !ready) || Boolean(state.busyAction)}
+              disabled={(sourceChoice === 'oisst' && (!(days > 0) || tooLarge)) || (sourceChoice !== 'skill' && !ready) || Boolean(state.busyAction)}
               onClick={() => void runOneClickAcquire()}
             >
               {sourceChoice === 'benchmark' ? <Play size={12} /> : <Download size={12} />} {ctaLabel}
             </button>
           </div>
 
+          {sourceChoice === 'oisst' && days > 7 && <div className="ocean-row">
+            <span className="ocean-muted">{t('atlas.fallback')}</span>
+            <button className="ocean-btn ocean-btn-sm" disabled={!ready || !!state.busyAction} onClick={() => void runOneClickAcquire(true)}>{t('atlas.seven')}</button>
+          </div>}
           {sourceChoice === 'argo' && state.lastResults.float_search && <div className="ocean-warning-box">{state.lastResults.float_search.summary.source} · {state.discoveredFloats.length}</div>}
           {sourceChoice === 'argo' && state.discoveredFloats.length > 0 && (
             <div className="oc-chip-group">

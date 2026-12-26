@@ -144,6 +144,11 @@ export interface LastAutoSwitch {
 export interface StudioState {
   activeTab: StudioTabId;
   activeSubLab: 'schema' | 'argo' | 'extremes' | 'plots' | 'quality' | 'evaluate';
+  researchKind?: import('../api/agent').ResearchKind;
+  agentRunId?: string;
+  displayedPlot?: { file:string; runIds:string[]; dirty:boolean };
+  dataSelection?: { source: 'oisst' | 'argo' | 'benchmark' | 'skill'; variable:string; start:string; end:string; preset:'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30' | 'custom' };
+  forecastSelection?: { grid:string; variable?:string; lead_days:number; observation:string; models:string[] };
   activeResearchSub: 'dossier' | 'code' | 'oceangraph' | 'reproduce';
   cwd: string;
   sessionId?: string;
@@ -284,8 +289,13 @@ const SYNC_KEYS: (keyof StudioState)[] = [
   'activeDepthIndex',
   'activeTab',
   'plotKind',
+  'featuredRunId',
   'followAgent',
   'activeSubLab',
+  'dataSelection',
+  'forecastSelection',
+  'dataMapPath',
+  'displayedPlot',
 ];
 
 function scheduleContextPush(partial: Partial<StudioState>) {
@@ -302,11 +312,16 @@ function scheduleContextPush(partial: Partial<StudioState>) {
   syncTimer = setTimeout(flushContext, 120);
 }
 
+let syncChain = Promise.resolve<unknown>(undefined);
 export function flushContext() {
   if (syncTimer) clearTimeout(syncTimer);
   const patch = pendingSyncPayload;
   pendingSyncPayload = {};
-  if (Object.keys(patch).length) return patchSharedContext(patch);
+  const session = state.sessionId;
+  if (Object.keys(patch).length) {
+    syncChain = syncChain.then(() => patchSharedContext(patch, session));
+  }
+  return syncChain;
 }
 
 export function disconnectStudio() {
@@ -352,11 +367,13 @@ function asResult(run: OceanRunEntry) {
 }
 
 export function openRun(run: OceanRunEntry, fromAgent = false) {
-  const slot = slotsByAction[run.action];
+  const forecastPanel = ['backtest', 'falcon_reuse', 'xihe_archive','xihe_personal'].includes(run.summary?.mode);
+  const directory = run.summary?.mode === 'directory';
+  const slot = forecastPanel || directory ? undefined : slotsByAction[run.action];
   const path = run.primaryDatasetPath || run.inputPath;
   const codeHasFigure = run.action === 'run_code' && Boolean(run.artifactUrls?.figure_png);
   const patch: Partial<StudioState> = {
-    activeTab: ['plot', 'forecast'].includes(run.action) || codeHasFigure ? 'visual'
+    activeTab: forecastPanel ? 'forecast' : directory ? 'data' : ['plot', 'forecast'].includes(run.action) || codeHasFigure ? 'visual'
       : run.action === 'evaluate' ? 'forecast'
       : ['inspect', 'summary', 'quality', 'argo', 'events', 'float'].includes(run.action) ? 'analysis'
       : ['report', 'code', 'run_code', 'reproduce', 'oceangraph'].includes(run.action) ? 'research' : 'data',
@@ -388,7 +405,7 @@ export function openRun(run: OceanRunEntry, fromAgent = false) {
     }
     if (run.summary.variable || run.params?.variable) patch.activeVariable = run.summary.variable || run.params?.variable;
     if (slot === 'visual') {
-      patch.plotKind = run.summary.kind || 'map';
+      patch.plotKind = run.summary.kind === 'monthly_sst' ? 'map' : run.summary.kind || 'map';
       patch.activeTimeIndex = run.params?.time_index ?? 0;
       patch.activeDepthIndex = run.params?.depth_index ?? 0;
     }
@@ -412,9 +429,20 @@ export function openRun(run: OceanRunEntry, fromAgent = false) {
   if (path && slot) void ensureInspectLoaded(path);
 }
 
+function sameRoot(a: string, b: string) {
+  const normalize = (path: string) => {
+    const clean = path.replace(/\\/g, '/').replace(/\/+$/, '');
+    return /^[a-z]:/i.test(clean) ? clean.toLowerCase() : clean;
+  };
+  return normalize(a) === normalize(b);
+}
+
 function applySnapshot(snapshot: any, run?: OceanRunEntry) {
-  const runs: OceanRunEntry[] = [...(snapshot.runs || [])];
-  for (const pin of snapshot.pinned || []) {
+  const inWorkspace = (r: OceanRunEntry) => !state.cwd || !r.cwd || sameRoot(state.cwd, r.cwd);
+  if (run && !inWorkspace(run)) return;
+  const runs: OceanRunEntry[] = (snapshot.runs || []).filter(inWorkspace);
+  const pinned = (snapshot.pinned || []).filter(inWorkspace);
+  for (const pin of pinned) {
     if (!runs.some(r => r.runId === pin.runId)) runs.push(pin);
   }
   const lastResults = { ...state.lastResults };
@@ -424,7 +452,7 @@ function applySnapshot(snapshot: any, run?: OceanRunEntry) {
   if (run && (run.source !== 'agent' || state.followAgent)) lastResults[run.action] = asResult(run);
   patchStudio({
     runs, lastResults, activity: snapshot.activity || [],
-    pinnedRunIds: (snapshot.pinned || []).map((r: OceanRunEntry) => r.runId),
+    pinnedRunIds: pinned.map((r: OceanRunEntry) => r.runId),
   }, { syncToHost: false });
   if (run?.source === 'agent') {
     if (state.followAgent) openRun(run, true);
@@ -436,8 +464,14 @@ function applySnapshot(snapshot: any, run?: OceanRunEntry) {
 }
 
 function applyContext(snap: any, initial = false) {
-  if (!snap) return;
+  if (!snap || (snap.cwd && state.cwd && !sameRoot(snap.cwd, state.cwd))) return;
   const focus = snap.updatedBy === 'focus';
+  if (focus && !state.followAgent) return;
+  if (focus && snap.focusRunId) {
+    const entry = state.runs.find(r => r.runId === snap.focusRunId);
+    if (entry) openRun(entry, true);
+    return;
+  }
   if (initial || focus) {
     const patch: Partial<StudioState> = {};
     for (const key of SYNC_KEYS) {
@@ -454,7 +488,7 @@ function applyContext(snap: any, initial = false) {
     if (patch.activePath) {
       const slot = patch.activeTab === 'visual' ? 'visual' : patch.activeTab === 'forecast' ? 'forecast'
         : patch.activeSubLab === 'argo' || patch.activeSubLab === 'extremes' ? patch.activeSubLab : 'schema';
-      patch.scopedPaths = { ...state.scopedPaths, [slot]: patch.activePath };
+      patch.scopedPaths = { ...(patch.scopedPaths || state.scopedPaths), [slot]: patch.activePath };
       patch.inspectMeta = state.scopedInspectCache[patch.activePath] || null;
     }
     patchStudio(patch, { syncToHost: false });
@@ -525,12 +559,26 @@ export function connectStudio(sessionId?: string, cwd = '') {
   initLiveSync();
   void oceanApi('context').then(ctx => {
     if (epoch !== generation) return;
-    if (!state.activePath && !state.datasets.length && ctx.updatedBy !== 'init') {
+    const changedRoot = Boolean(cwd && ctx.cwd && !sameRoot(cwd, ctx.cwd));
+    if (!changedRoot && !state.activePath && !state.datasets.length && ctx.updatedBy !== 'init') {
       applyContext(ctx, true);
       const last = state.runs[0];
       if (state.followAgent && last?.source === 'agent' && ctx.updatedBy === 'agent') openRun(last, true);
     }
+    if (!changedRoot && ctx.featuredRunId && ctx.activeTab === 'visual') {
+      patchStudio({ featuredRunId: ctx.featuredRunId }, { syncToHost: false });
+    }
     const scan = refreshWorkspace(cwd || ctx.cwd);
+    if (changedRoot) {
+      return scan.then(async () => {
+        if (epoch !== generation) return;
+        const snapshot = await oceanApi('runs');
+        if (epoch !== generation) return;
+        patchStudio({ runs: [], lastResults: {} }, { syncToHost: false });
+        applySnapshot(snapshot);
+        void refreshStatusAndCatalog();
+      });
+    }
     void refreshStatusAndCatalog();
     return scan;
   }).catch(err => { if (epoch === generation) patchStudio({ error: err.message }); });
@@ -609,6 +657,10 @@ export async function selectScopedDataset(slot: ScopedSlot, path: string) {
     activePath: path,
     inspectMeta: cached,
   };
+  if (slot === 'visual' && state.scopedPaths.visual !== path) {
+    patch.featuredRunId = '';
+    patch.featuredFigureUrl = patch.featuredPdfUrl = patch.featuredCaption = '';
+  }
   if (path !== state.activePath) {
     patch.activeTimeIndex = patch.activeDepthIndex = 0;
     if (firstVar) patch.activeVariable = firstVar;
@@ -691,14 +743,21 @@ export async function refreshWorkspace(cwd?: string) {
   }
 }
 
+let taskController: AbortController | undefined;
+export function cancelStudioAction() {
+  taskController?.abort();
+}
+
 export async function executeStudioAction(action: string, params: Record<string, any> = {}) {
   if (state.busyAction) return null;
   const epoch = generation;
   await flushContext();
   if (epoch !== generation || state.busyAction) return null;
+  const controller = taskController = new AbortController();
   patchStudio({ busyAction: action, error: null }, { syncToHost: false });
   try {
     const result = await oceanApi('run', {
+      signal: controller.signal,
       body: {
         action,
         cwd: state.cwd || undefined,
@@ -708,6 +767,7 @@ export async function executeStudioAction(action: string, params: Record<string,
     });
 
     if (epoch !== generation) return null;
+    taskController = undefined;
     if (result.run) {
       const runs = [result.run, ...state.runs.filter(r => r.runId !== result.run.runId)];
       patchStudio({ runs });
@@ -719,6 +779,12 @@ export async function executeStudioAction(action: string, params: Record<string,
       lastResults: { ...state.lastResults, [action]: taggedResult },
     };
 
+    if (result.summary?.kind === 'monthly_sst' && result.run) {
+      patchStudio({ busyAction: null });
+      openRun(result.run);
+      void refreshWorkspace(state.cwd);
+      return result;
+    }
     if (action === 'sample' && result.summary?.files) {
       await refreshWorkspace(state.cwd);
       if (epoch !== generation) return null;
@@ -738,6 +804,11 @@ export async function executeStudioAction(action: string, params: Record<string,
       patchStudio(nextPatch, { syncToHost: false });
       return result;
     }
+    if (['xihe_archive','xihe_personal'].includes(result.summary?.mode)) {
+      patchStudio(nextPatch, {syncToHost:false});
+      void refreshWorkspace(state.cwd);
+      return result;
+    }
     if (['download', 'forecast'].includes(action) && result.artifacts?.dataset_nc) {
       const p = result.artifacts.dataset_nc;
       const prevVisual = state.scopedPaths.visual;
@@ -746,6 +817,12 @@ export async function executeStudioAction(action: string, params: Record<string,
       nextPatch.activePath = p;
       nextPatch.scopedPaths = { ...state.scopedPaths, visual: p, schema: p };
       nextPatch.activeTimeIndex = nextPatch.activeDepthIndex = 0;
+      if (result.summary?.mode === 'result') {
+        nextPatch.featuredRunId = '';
+        nextPatch.featuredFigureUrl = '';
+        nextPatch.featuredPdfUrl = '';
+        nextPatch.featuredCaption = '';
+      }
       nextPatch.activeVariable = result.summary.variable;
       nextPatch.plotKind = 'map';
       if (prevVisual && prevVisual !== p) {
@@ -777,7 +854,7 @@ export async function executeStudioAction(action: string, params: Record<string,
       return result;
     }
     if (action === 'quality') void refreshWorkspace(state.cwd);
-    if (action === 'inspect') {
+    if (action === 'inspect' && result.summary?.mode !== 'directory') {
       nextPatch.inspectMeta = result;
       if (result.summary?.path) {
         nextPatch.activePath = result.summary.path;
@@ -820,8 +897,13 @@ export async function executeStudioAction(action: string, params: Record<string,
     patchStudio(nextPatch, { syncToHost: false });
     return result;
   } catch (err: any) {
-    if (epoch === generation) patchStudio({ busyAction: null, error: err.message }, { syncToHost: false });
+    if (epoch === generation) {
+      if (controller.signal.aborted) showToast(t('task.stopped'));
+      patchStudio({ busyAction: null, error: controller.signal.aborted ? null : err.message }, { syncToHost: false });
+    }
     return null;
+  } finally {
+    if (taskController === controller) taskController = undefined;
   }
 }
 

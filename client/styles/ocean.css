@@ -1,4 +1,4 @@
-/* OceanDSH v4 — Pop-Editorial Stationery Design System
+/* OceanGPT v4 — Pop-Editorial Stationery Design System
  * Modeled after dshopen.org/zh visual craft + top DSH sidebar plugins (dsh-better-sidebar, dsh-paper-reader, dsh-sky-canvas).
  * Warm cream dot-grid canvas, crisp ink borders & offset pop shadows in Light mode;
  * low-glare deep-sea dot-grid, high-contrast ink & true-color scientific figure framing in Dark mode.
@@ -3070,3 +3070,57 @@ body[data-ds-dark-theme] .oc-tile-count.has-items {
   flex: 1;
   min-width: 0;
 }
+
+/* Preserve the workspace breadcrumb and keep controls reachable in a dock. */
+.ocean-studio-topbar .ocean-crumbs-root { flex-shrink: 0; }
+.ocean-studio-topbar .ocean-brand { overflow: hidden; }
+.ocean-studio-topbar .ocean-row { flex-shrink: 0; }
+.ocean-studio .ocean-figure-viewport { min-height: 140px; }
+.ocean-studio :is(button, a, summary, input):focus-visible,
+.oc-palette-overlay :is(button, input, summary):focus-visible {
+  outline: 3px solid var(--oc-accent);
+  outline-offset: 2px;
+}
+@container (max-width: 615px) {
+  .ocean-studio-topbar {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 7px 10px;
+    gap: 5px;
+  }
+  .ocean-studio-topbar .ocean-brand { width: 100%; }
+  .ocean-studio-topbar .ocean-brand-mark { height: 22px; width: 22px; }
+  .ocean-studio-topbar .ocean-crumbs-here, .ocean-studio-topbar .ocean-crumbs-sep { display: inline-block; }
+  .ocean-studio-topbar > .ocean-row { justify-content: space-between; flex-wrap: wrap !important; }
+  .ocean-figure-bar > .ocean-row { width: 100%; }
+  .ocean-figure-bar .ocean-btn { padding-inline: 6px; min-height: 26px; }
+  .oc-tile-grid.cols-3 { grid-template-columns: minmax(0, 1fr); }
+  .oc-tile-grid.cols-3 .oc-mode-tile { min-height: 0; gap: 3px; }
+}
+@container (min-width: 780px) {
+  .oc-visual-main .ocean-figure-viewport { max-height: 64vh; }
+  .oc-visual-main .ocean-figure-viewport img.is-fit { max-height: 61vh; }
+}
+
+.oc-remote, .oc-remote-jobs { display: grid; gap: 9px; min-width: 0; }
+.oc-remote-jobs { max-height: 300px; overflow-y: auto; overflow-wrap: anywhere; }
+.oc-remote .ocean-row { flex-wrap: wrap; }
+.oc-remote .oc-var-card { display: grid; gap: 6px; }
+.oc-remote progress { max-width: 100%; accent-color: var(--oc-accent); }
+
+/* Session-scoped handoff stays reachable while a dataset or chart is in view. */
+.oc-agent { flex:none; border-top:1px solid var(--oc-border-soft); background:var(--oc-surface); color:var(--oc-ink); }
+.oc-agent-toggle { width:100%; background:var(--oc-surface-alt); display:flex; gap:8px; align-items:center; color:inherit; font:inherit; border:0; padding:10px 13px; cursor:pointer; }
+.oc-agent-toggle > svg { flex:none; color:var(--oc-teal); }
+.oc-agent-toggle strong { font-size:12px; white-space:nowrap; }
+.oc-agent-toggle span { flex:1; min-width:0; text-align:left; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--oc-ink-2); }
+.oc-agent-body { display:grid; gap:8px; min-width:0; grid-template-columns:minmax(0,1fr); padding:9px 12px; max-height:min(38vh,330px); overflow:auto; }
+.oc-agent-body textarea.ocean-input { width:100%; min-height:58px; resize:vertical; font-family:inherit; line-height:1.45; }
+.oc-agent-body summary { cursor:pointer; color:var(--oc-ink-2); font-size:11px; }
+.oc-agent-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--oc-mono); }
+.oc-agent-body .ocean-row { justify-content:flex-end; flex-wrap:wrap; }
+.oc-agent-body .ocean-row > span { margin-right:auto; font-size:11px; }
+.oc-finding { border-left:3px solid var(--oc-teal); padding:5px 9px; overflow-wrap:anywhere; }
+.oc-finding .ocean-row { margin-top:7px; flex-wrap:wrap; }
+.oc-finding button { white-space:normal; height:auto; min-height:25px; max-width:100%; }

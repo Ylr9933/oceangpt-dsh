@@ -1,6 +1,6 @@
 {
   "plugin": {
-    "name": "OceanDSH",
+    "name": "OceanGPT for DSH",
     "studioTitle": "Ocean Studio",
     "tagline": "Companion oceanography workbench for DeepSeek Harness"
   }

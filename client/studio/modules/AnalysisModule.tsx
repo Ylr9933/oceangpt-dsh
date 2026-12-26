@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Download, Flame, LineChart, MessageSquare, Minus, Play, Plus, Sparkles } from 'lucide-react';
-import { sendToAgent } from '../../api/client';
+import { handoff } from '../../api/agent';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { BuoyIcon, FishIcon, OceanHorizonMotif } from '../../components/Icons';
@@ -45,6 +45,19 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
     }
   }, [lens, schemaPath, schemaMeta, state.scopedPaths.schema, state.datasets]);
 
+  const statsRef = useRef<HTMLDivElement>(null);
+  const qcRef = useRef<HTMLDivElement>(null);
+  async function computeVariable(action: 'summary' | 'quality', variable: string) {
+    patchStudio({ activeVariable: variable, activePath: schemaPath });
+    const result = await executeStudioAction(action, { path: schemaPath, variable });
+    if (!result) return;
+    requestAnimationFrame(() => {
+      const panel = (action === 'summary' ? statsRef : qcRef).current;
+      if (panel?.dataset.runId !== result.manifest?.run_id) return;
+      panel?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      panel?.focus({ preventScroll: true });
+    });
+  }
   const rawSummaryRes = state.lastResults.summary;
   const summaryRes = rawSummaryRes && (!rawSummaryRes._path || rawSummaryRes._path === schemaPath) ? rawSummaryRes : null;
   const argoRes = state.lastResults.argo?._path === state.scopedPaths.argo ? state.lastResults.argo : null;
@@ -114,8 +127,10 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
     else { setArgoRefP(10); setArgoDelta(0.125); }
   }
 
-  async function askAgent(prompt: string) {
-    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+  async function askAgent(prompt: string, references?: string[]) {
+    const ids = references || state.runs.filter(r => ['inspect','summary','quality','argo','events'].includes(r.action)
+      && (r.inputPath === state.activePath || r.primaryDatasetPath === state.activePath)).slice(0,4).map(r => r.runId);
+    const res = await handoff(ctx, state, 'analysis', prompt, ids);
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
@@ -183,7 +198,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
       variable: run.summary?.variable || run.params?.variable || '—',
       metric: summarizeAnalysisRun(run) || '—',
     }, locale);
-    void askAgent(prompt);
+    void askAgent(prompt, [run.runId]);
   }
 
   function synthesizeAnalysisRuns(records: OceanRunEntry[]) {
@@ -193,7 +208,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
       const m = summarizeAnalysisRun(r) || 'completed';
       return `${i + 1}) [${r.action}] ${f} · ${v} · ${m} (run ${r.runId})`;
     }).join('\n');
-    void askAgent(t('hist.prompt.synthesize', { items }, locale));
+    void askAgent(t('hist.prompt.synthesize', { items }, locale), records.slice(0,12).map(r => r.runId));
   }
 
   const activeTargetLabel = lens === 'argo'
@@ -297,7 +312,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                   };
                   return (
                     <>
-                      <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                      <div ref={qcRef} data-run-id={qcRes.manifest?.run_id} tabIndex={-1} className="ocean-row" style={{ justifyContent: 'space-between' }}>
                         <strong>QARTOD · {qs.variable}</strong>
                         <button
                           type="button"
@@ -352,11 +367,8 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                         <span className={`ocean-pill ${v.missing_count > 0 ? 'ocean-pill-warn' : 'ocean-pill-ok'}`} style={{ height: 19, fontSize: 10 }}>{v.missing_pct == null ? t('live.preview') : v.missing_pct + '%'}</span>
                       </div>
                       {schemaMeta.format === 'netcdf' && !/^(object|str|[|<>=]?[SU]|datetime)/.test(v.dtype) && <div className="ocean-row" style={{ gap: 4, paddingTop: 2 }}>
-                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={!!state.busyAction} onClick={() => {
-                          patchStudio({activeVariable: v.name, activePath: schemaPath});
-                          void executeStudioAction('summary', { path: schemaPath, variable: v.name });
-                        }}><BarChart3 size={11} /> {t('data.varCardStats')}</button>
-                        {!schemaTargetDs?.header?.flag_only && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('quality', {path: schemaPath, variable: v.name})}>{t('data.varCardQc')}</button>}
+                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={!!state.busyAction} onClick={() => void computeVariable('summary', v.name)}><BarChart3 size={11} /> {t('data.varCardStats')}</button>
+                        {!schemaTargetDs?.header?.flag_only && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void computeVariable('quality', v.name)}>{t('data.varCardQc')}</button>}
                         {(schemaMeta.grid_geometry === 'rectilinear_1d' && v.dims.includes(schemaMeta.spatial_bounds?.lat_name) && v.dims.includes(schemaMeta.spatial_bounds?.lon_name) || schemaTargetDs?.header?.has_time && v.dims.includes(schemaMeta.time_coverage?.time_name)) &&
                           <button type="button" className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => {
                             const kind = v.dims.includes(schemaMeta.spatial_bounds?.lat_name) ? 'map' : 'timeseries';
@@ -369,7 +381,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                   ))}
                 </div>
                 {summaryRes?.summary && (
-                  <div className="oc-sub-divider">
+                  <div ref={statsRef} data-run-id={summaryRes.manifest?.run_id} tabIndex={-1} className="oc-sub-divider">
                     <div className="ocean-row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
                       <span className="ocean-pill ocean-pill-sun ocean-mono">
                         {t('v5.analysis.statsFor', undefined, locale)} {summaryRes.summary.variable}

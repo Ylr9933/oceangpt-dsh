@@ -3,13 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "oceandsh"
-version = "0.2.0"
+name = "oceangpt-dsh"
+version = "0.3.0"
 description = "Ocean science analysis, QARTOD quality control, TEOS-10 hydrography, extremes, forecast verification and OceanGraph integration for DeepSeek Harness"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }
 dependencies = [
   "numpy>=1.26",
+  "numcodecs>=0.13,<0.17",
+  "requests>=2.31",
+  "defusedxml>=0.7",
   "scipy>=1.11",
   "xarray>=2024.1",
   "netCDF4>=1.6",
@@ -27,6 +30,7 @@ test = [
 ]
 
 [project.scripts]
+oceangpt-dsh = "oceandsh.cli:main"
 oceandsh = "oceandsh.cli:main"
 
 [tool.setuptools.packages.find]
@@ -34,4 +38,5 @@ where = ["python"]
 include = ["oceandsh*"]
 
 [tool.setuptools.package-data]
+"oceandsh.workflows" = ["*.json"]
 "oceandsh.plotting" = ["*.json"]

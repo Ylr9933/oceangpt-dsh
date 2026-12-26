@@ -3,7 +3,8 @@ import { Readable } from 'node:stream';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getPublicOceanGptConfig, saveOceanGptConfig } from '../runtime/oceangpt-config.js';
+import { executeOceanAction } from '../runtime/ocean-services.js';
+import { getPublicOceanGptConfig, saveOceanGptConfig, verifyOceanGpt } from '../runtime/oceangpt-config.js';
 import { executePythonAction } from '../runtime/python-bridge.js';
 import { scanWorkspace } from '../runtime/workspace-scanner.js';
 
@@ -32,6 +33,7 @@ const MIME_BY_EXT = {
   '.json': 'application/json; charset=utf-8',
   '.py': 'text/x-python; charset=utf-8',
   '.m': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
   '.nc': 'application/x-netcdf',
 };
 
@@ -60,7 +62,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       return getPublicOceanGptConfig();
     }
     const body = await req.json().catch(() => ({}));
-    return saveOceanGptConfig(body);
+    return body.verify ? verifyOceanGpt(body, req.signal) : saveOceanGptConfig(body);
   }
 
   async function handleBootstrap(req) {
@@ -249,7 +251,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     const body = await req.json();
     const action = body?.action;
     if (!action || typeof action !== 'string') {
-      throw new Error('Missing OceanDSH action name.');
+      throw new Error('Missing OceanGPT action name.');
     }
     const cwd = resolveCwd(body?.cwd);
     const silent = Boolean(body?.silent);
@@ -263,10 +265,12 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       // Prefetches must never change the active dataset or create research evidence.
       return executePythonAction(subprocess, action, { ...params, preview: true }, { cwd, signal: req.signal });
     }
-    const execute = () => executePythonAction(subprocess, action, params, { cwd, signal: req.signal });
-    if (['catalog', 'health', 'scan_headers'].includes(action)) return execute();
+    const execute = () => executeOceanAction(subprocess, action, params, { cwd, signal: req.signal, runsStore, source: 'studio' });
+    if (['catalog', 'health', 'scan_headers'].includes(action) ||
+      (action === 'forecast' && ['job', 'jobs'].includes(params.mode))) return execute();
     return runsStore.track(action, 'studio', async () => {
       const result = await execute();
+      if (action === 'forecast' && !result.manifest) return result;
       const recorded = runsStore.record(result, { sessionId: body?.sessionId, cwd, inputPath: params?.path });
       contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
       return recorded;

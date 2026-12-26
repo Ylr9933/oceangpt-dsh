@@ -30,6 +30,10 @@ def _locate_oceangraph_cli() -> list[str] | None:
 def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Check OceanGraph readiness, execute paper/news search, or inspect XiHe forecasts."""
     mode = str(params.get("mode") or "status").strip().lower()
+    if mode in ("search_papers", "search_events", "search_evidence") and not params.get("evidence_path") and (
+        params.get("provider") in ("index", "public") or (not params.get("provider") and not os.environ.get("OCEANGRAPH_API_KEY"))):
+        from .evidence_index import retrieve
+        return retrieve(params, cwd)
     run_dir = create_run_dir(cwd=cwd)
     warnings: list[str] = []
 
@@ -117,7 +121,7 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
     if params.get("evidence_path"):
         ev_path = resolve_input_path(params["evidence_path"], cwd=cwd)
         raw = json.loads(ev_path.read_text(encoding="utf-8"))
-        items = raw if isinstance(raw, list) else raw.get("evidence") or raw.get("results") or []
+        items = raw if isinstance(raw, list) else raw.get("items") or raw.get("evidence") or raw.get("results") or []
         terms = query.casefold().split()
         items = [item for item in items if isinstance(item, dict)
                  and all(term in json.dumps(item, ensure_ascii=False).casefold() for term in terms)]
@@ -169,7 +173,7 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
         ev_file = evidence_files[-1]
         ev_hash = sha256_file(ev_file)
         loaded = json.loads(ev_file.read_text(encoding="utf-8"))
-        citations = loaded if isinstance(loaded, list) else loaded.get("evidence") or loaded.get("results") or []
+        citations = loaded if isinstance(loaded, list) else loaded.get("items") or loaded.get("evidence") or loaded.get("results") or []
 
     summary = {"mode": mode, "query": query, "count": len(citations), "cli_output": proc.stdout.strip()[:400]}
     manifest = write_manifest(

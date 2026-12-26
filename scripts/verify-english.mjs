@@ -21,7 +21,7 @@ function walk(dir) {
     }
     if (!TEXT_EXT.test(name)) continue;
     const rel = relative(ROOT, full).replace(/\\/g, '/');
-    if (rel === 'client/dist/panel.js' || rel === 'client/i18n/zh.ts') continue;
+    if (rel === 'client/dist/panel.js' || rel === 'client/i18n/zh.ts' || rel === 'README_zh.md') continue;
     const text = readFileSync(full, 'utf8');
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
@@ -40,4 +40,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log('English-only gate passed: zero CJK characters in repository sources.');
+console.log('English-only gate passed: only designated translations contain CJK characters.');

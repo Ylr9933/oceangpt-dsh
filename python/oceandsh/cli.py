@@ -1,4 +1,4 @@
-"""JSON stdin/request CLI entry point for OceanDSH."""
+"""JSON stdin/request CLI entry point for OceanGPT."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _read_request(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="oceandsh", description="OceanDSH scientific engine CLI")
+    parser = argparse.ArgumentParser(prog="oceangpt-dsh", description="OceanGPT scientific engine CLI")
     parser.add_argument("--request", help="Path to a JSON request file.")
     parser.add_argument("--action", help="Action name when invoking directly.")
     parser.add_argument("--params", help="JSON object string of parameters.")

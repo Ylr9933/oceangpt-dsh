@@ -1,22 +1,25 @@
 import { resolve } from 'node:path';
-import { executePythonAction } from '../runtime/python-bridge.js';
+import { executeOceanAction } from '../runtime/ocean-services.js';
+import { researchAction, evidencePrompt } from './research.js';
+import { prepareStudy } from './study.js';
 import { TOOL_SPECS } from './catalog.js';
-import { NATIVE_SKILLS, SCIENTIST_SYSTEM_PROMPT } from './guidance.js';
+import { NATIVE_SKILLS, OCEAN_ROUTING } from './guidance.js';
 
 function buildPresentationMeta(toolName, value) {
+  const study = value?.action === 'study';
   const card = {
     toolName,
-    action: value?.action || toolName.replace(/^ocean_/, ''),
+    action: study ? 'forecast' : value?.action || toolName.replace(/^ocean_/, ''),
     status: value?.status || 'ok',
-    runId: value?.manifest?.run_id || null,
-    sessionId: value?.run?.sessionId || null,
+    runId: value?.forecast_run_id || value?.manifest?.run_id || null,
+    sessionId: value?.presentation?.sessionId || value?.run?.sessionId || null,
     manifestPath: value?.manifest?.manifest_path || null,
     humanTitle: value?.run?.humanTitle || null,
     inputPath: value?.run?.inputPath || null,
     primaryDatasetPath: value?.run?.primaryDatasetPath || value?.summary?.primary_path || value?.summary?.path || null,
     summary: value?.summary && typeof value.summary === 'object' ? value.summary : {},
     warnings: Array.isArray(value?.warnings) ? value.warnings : [],
-    artifactUrls: value?.artifact_urls && typeof value.artifact_urls === 'object' ? value.artifact_urls : {},
+    artifactUrls: study ? { ...value.presentation?.artifactUrls, evidence_json:value.presentation?.evidenceUrl, report_html:value.presentation?.briefUrl } : value?.artifact_urls && typeof value.artifact_urls === 'object' ? value.artifact_urls : {},
     params: value?.run?.params || {},
     hasCode: Boolean(value?.code),
   };
@@ -34,7 +37,7 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
     name: 'oceandsh:scientist',
     order: 62,
     interpolate: false,
-    text: SCIENTIST_SYSTEM_PROMPT,
+    text: OCEAN_ROUTING,
   }));
 
   {
@@ -43,7 +46,13 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
       order: 63,
       interpolate: false,
       replacement: '',
-      text: context => forSession(sessionKey(context)).contextStore.formatForAgentPrompt(),
+      text: context => {
+        const { contextStore, runsStore } = forSession(sessionKey(context));
+        const state = contextStore.get();
+        const evidence = evidencePrompt(runsStore, state.cwd);
+        if (state.updatedBy === 'init' || state.updatedBy === 'workspace') return evidence;
+        return contextStore.formatForAgentPrompt() + evidence;
+      },
     }));
   }
 
@@ -65,6 +74,17 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
       output: {
         schema: { type: 'object', additionalProperties: true },
         render(_args, value) {
+          // Keep full records in Studio. Avoid sending manifests, duplicate rows and checksums back to the model.
+          if (value?.action === 'study') {
+            const {presentation, ...result} = value;
+            return [{type:'text',text:JSON.stringify(result)}];
+          }
+          if (value?.manifest?.run_id && ['forecast','oceangraph','report'].includes(value.action)) {
+            const { action, status, summary, warnings, artifacts } = value;
+            const citations = value.citations?.slice(0, 10).map(c => ({ title:c.title, doi:c.doi, source:c.source,
+              url:c.url, date:c.date, evidence_level:c.evidence_level, snippet:(c.snippet || c.summary || '').slice(0,1100) }));
+            return [{ type:'text', text:JSON.stringify({ run_id:value.manifest.run_id, action, status, summary, warnings, artifacts, citations }) }];
+          }
           return [{ type: 'text', text: JSON.stringify(value) }];
         },
         presentationMeta(_args, value) {
@@ -86,6 +106,19 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
 
         return runsStore.track(action, 'agent', async () => {
           if (action === 'studio_focus') {
+            if (args.run_id) {
+              const entry = [...runsStore.list(), ...runsStore.getPinned()].find(r => r.runId === args.run_id);
+              if (!entry) throw new Error('Choose a recent or pinned run in this workspace.');
+              const following = contextStore.get().followAgent;
+              if (following) {
+                contextStore.syncFromToolResult(entry.action, { ...entry.params, path:entry.inputPath },
+                  { summary:entry.summary, artifacts:entry.artifacts, artifact_urls:entry.artifactUrls,
+                    manifest:{run_id:entry.runId} }, entry, 'agent');
+                contextStore.update({focusRunId:entry.runId}, 'focus');
+              }
+              return { action, status:'ok', summary:{ run_id:entry.runId, follow_enabled:following },
+                warnings:following ? [] : ['Studio following is paused.'] };
+            }
             const patch = {
               ...(args.tab ? { activeTab: args.tab } : {}),
               ...(args.sub_lab ? { activeSubLab: args.sub_lab } : {}),
@@ -101,11 +134,14 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
             };
             if (args.sub_lab === 'plots') patch.activeTab = 'visual';
             if (args.sub_lab === 'evaluate') patch.activeTab = 'forecast';
-            const synced = Object.keys(args).length ? contextStore.update(patch, 'focus') : contextStore.get();
+            const following = contextStore.get().followAgent;
+            const synced = Object.keys(args).length && following
+              ? contextStore.update({ ...patch, focusRunId:'' }, 'focus') : contextStore.get();
             return JSON.parse(JSON.stringify({
               action: 'studio_focus',
               status: 'ok',
               summary: {
+                follow_enabled: following,
                 activeTab: synced.activeTab,
                 activeSubLab: synced.activeSubLab,
                 time_index: synced.activeTimeIndex,
@@ -118,13 +154,27 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, forSession }) {
             }));
           }
 
-          const result = await executePythonAction(subprocess, action, args, {
-            cwd,
-            signal: execution.signal,
-          });
+          if (action === 'forecast' && ['xihe_archive','xihe_personal','falcon_reuse'].includes(args.mode) && !args.init_date) {
+            throw new Error('Missing init_date. Retry with field "init_date" set to the requested YYYY-MM-DD. Never repeat the same call.');
+          }
+          if (action === 'oceangraph' && args.mode?.startsWith('search_') && !args.query) {
+            throw new Error('Missing query. Move keywords from path into "query" and omit path. Never repeat the same call.');
+          }
+          const options = { cwd, runsStore, source: 'agent', signal: execution.signal };
+          if (action === 'study') {
+            return prepareStudy(subprocess,args,options,(result,params) => {
+              const item = runsStore.record(result,{sessionId,cwd,source:'agent'});
+              contextStore.syncFromToolResult(result.action,params,item,item.run,'agent');
+              return item;
+            });
+          }
+          const result = action === 'research' ? await researchAction(subprocess, args, options)
+            : await executeOceanAction(subprocess, action, args, options);
+          if (action === 'research' && !result.manifest) return result;
+          if (action === 'forecast' && !result.manifest) return result;
           const recorded = runsStore.record(result, { sessionId, cwd, source: 'agent', inputPath: args.path });
           const path = recorded.run?.inputPath;
-          contextStore.syncFromToolResult(action, path ? { ...args, path } : args, recorded, recorded.run, 'agent');
+          contextStore.syncFromToolResult(result.action || action, path ? { ...args, path } : args, recorded, recorded.run, 'agent');
           return JSON.parse(JSON.stringify(recorded));
         });
       },

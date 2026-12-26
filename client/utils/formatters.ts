@@ -80,6 +80,12 @@ export function formatToolTitle(
   const key = `fmt.tool.${toolName}` as MessageKey;
   const translated = t(key, undefined, locale);
   const base = translated !== key ? translated : (action || toolName.replace(/^ocean_/, '').replaceAll('_', ' '));
+  if (toolName === 'ocean_study') return base;
+  if (toolName === 'ocean_forecast' && summary && ['falcon_reuse','xihe_archive','xihe_personal'].includes(summary.mode)) return 'XiHe / ' + summary.target_date + ' / +' + summary.lead_days + 'd';
+  if (toolName === 'ocean_forecast' && summary?.model && summary.model !== 'persistence') {
+    return [summary.model, summary.variable, summary.lead_days && '+' + summary.lead_days + 'd'].filter(Boolean).join(' / ');
+  }
+  if (toolName === 'ocean_forecast' && summary?.mode === 'backtest') return t('bt.result', undefined, locale);
   if (toolName === 'ocean_plot' && summary) {
     const kKey = `fmt.plotKind.${summary.kind}` as MessageKey;
     const kVal = t(kKey, undefined, locale);

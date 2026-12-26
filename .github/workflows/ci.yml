@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [feat/ocean-studio, main]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -37,3 +37,6 @@ jobs:
         run: npm test
       - name: Dry-run npm package tarball
         run: npm pack --dry-run
+      - name: Assemble and check the installer
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python scripts/release.py

@@ -134,3 +134,13 @@ def test_run_code_diagnostics_for_cartopy_and_unicode_netcdf(tmp_path):
     )
     assert res["summary"]["passed"] is True
     assert "vars=sst" in res["execution"]["stdout"]
+
+
+def test_evidence_v2_local(tmp_path):
+    from oceandsh.engine import dispatch_action
+    path = tmp_path / "evidence.json"
+    path.write_text('{"schema_version":"2.0","items":[{"title":"Kuroshio meander"},{"title":"Arctic"}]}', encoding="utf8")
+    result = dispatch_action("oceangraph", {"mode":"search_evidence", "query":"kuroshio",
+                                            "evidence_path":str(path)}, cwd=tmp_path)
+    assert result["summary"]["count"] == 1
+    assert result["citations"][0]["title"] == "Kuroshio meander"

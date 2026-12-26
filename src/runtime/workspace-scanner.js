@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 
-const SKIP_DIRS = new Set(['.git', '.venv', 'node_modules', '__pycache__', '.pytest_cache', 'build', 'dist']);
+const SKIP_DIRS = new Set(['.git', '.local', '.venv', 'node_modules', '__pycache__', '.pytest_cache', 'build', 'dist']);
 const DATA_EXTS = new Set(['.nc', '.nc4', '.cdf', '.h5', '.hdf5', '.csv']);
 
 function formatShortStamp(iso) {
@@ -71,13 +71,16 @@ export function scanWorkspace(rootDir, options = {}) {
       if (!entry.isFile()) continue;
       const ext = extname(entry.name).toLowerCase();
       if (DATA_EXTS.has(ext)) {
+        if (ext === '.csv' && ['monthly.csv', 'backtest.csv'].includes(entry.name)
+          && relative(root, full).replaceAll('\\', '/').startsWith('artifacts/ocean/')) continue;
         try {
           const st = statSync(full);
           const relPath = relative(root, full).replace(/\\/g, '/');
           const origin = inferOriginFromPathAndName(relPath, entry.name);
-          const isDerived = origin === 'derived_qc' || origin === 'derived_subset';
+          const isDerived = origin === 'derived_qc' || origin === 'derived_subset'
+            || /^(monthly_g\d+\.nc|persistence_.*\.nc|(?:xihe|wenhai)_forecast\.nc)$/i.test(entry.name);
           const role = inferRoleFromOriginAndName(origin, ext, entry.name);
-          const kind = isDerived
+          const kind = origin.startsWith('derived_')
             ? origin
             : role === 'argo'
               ? 'argo'
@@ -144,11 +147,13 @@ export function scanWorkspace(rootDir, options = {}) {
     const meta = outputMetaByPath.get(resolve(ds.path).toLowerCase());
     if (!meta) return ds;
     const nextOrigin = meta.origin || (meta.action === 'sample' ? 'benchmark' : meta.action === 'download' ? 'noaa' : meta.action === 'float' ? 'argo' : meta.action === 'quality' ? 'derived_qc' : meta.action === 'subset' ? 'derived_subset' : ds.origin);
-    const isDerived = nextOrigin === 'derived_qc' || nextOrigin === 'derived_subset' || meta.action === 'forecast';
-    const nextRole = meta.action === 'forecast' ? 'grid' : isDerived ? nextOrigin : ds.role;
+    const isDerived = nextOrigin === 'derived_qc' || nextOrigin === 'derived_subset' || meta.action === 'forecast' || meta.action === 'plot';
+    const nextRole = ['forecast', 'plot'].includes(meta.action) ? 'grid' : isDerived ? nextOrigin : ds.role;
     const stamp = formatShortStamp(meta.created_utc || ds.modifiedAt);
     let displayLabel = ds.name;
-    if (meta.action === 'forecast') {
+    if (meta.action === 'forecast' && meta.origin === 'gateway') {
+      displayLabel = [ds.name, meta.variable, stamp].filter(Boolean).join(' · ');
+    } else if (meta.action === 'forecast') {
       displayLabel = ['Persistence', meta.variable, stamp].filter(Boolean).join(' · ');
     } else if (nextOrigin === 'derived_qc' && meta.variable) {
       displayLabel = stamp ? `qc(${meta.variable}) · ${stamp}` : `qc(${meta.variable})`;

@@ -28,15 +28,20 @@ const ACTION_TITLES = {
 function viewParams(manifest) {
   const keys = ['variable', 'kind', 'time_index', 'depth_index', 'u_var', 'v_var', 'bg_var', 'axis',
     'lead_days', 'obs_var', 'clim_var', 'weight_var', 'common_mask', 'max_gap', 'min_duration',
-    'slice_index', 'cmap', 'profile_index', 'mode', 'threshold_sigma', 'density_threshold', 'ref_pressure_dbar', 'model_vars'];
+    'scale_mode', 'vmin', 'vmax', 'quiver_step', 'slice_index', 'cmap', 'profile_index', 'mode', 'threshold_sigma', 'density_threshold', 'ref_pressure_dbar', 'model_vars'];
   return Object.fromEntries(Object.entries(manifest.params || {}).filter(([key]) => keys.includes(key)));
 }
 
 function buildHumanTitle(action, result = {}) {
   const base = ACTION_TITLES[action] || action.replaceAll('_', ' ');
   const s = result.summary || {};
+  if (action === 'oceangraph' && s.query) return String(s.query).slice(0,65) + ' / ' + s.count;
+  if (action === 'report' && (s.research || s.source_run_ids) && s.title) return s.title;
+  if (action === 'forecast' && s.mode === 'result') return s.model + ' forecast / ' + s.variable;
+  if (['falcon_reuse','xihe_archive','xihe_personal'].includes(s.mode)) return 'XiHe / ' + s.target_date + ' / +' + s.lead_days + 'd';
+  if (s.mode === 'backtest') return 'Rolling persistence verification';
   if (action === 'plot') {
-    const kindMap = { map: 'Spatial Map', currents: 'Surface Currents', section: 'Vertical Section', timeseries: 'Time Series' };
+    const kindMap = { monthly_sst: 'Monthly SST atlas', map: 'Spatial Map', currents: 'Surface Currents', section: 'Vertical Section', timeseries: 'Time Series' };
     const kLabel = kindMap[s.kind] || 'Plot';
     const subject = s.kind === 'currents' && s.bg_var ? `${s.bg_var} + currents` : (s.variable || '');
     return subject ? `${kLabel} · ${subject}` : kLabel;
@@ -199,11 +204,18 @@ export function createRunsStore(sessionId = '') {
         for (const out of m.outputs || []) {
           if (!out?.path || !existsSync(out.path)) continue;
           const name = basename(out.path).toLowerCase();
-          if (name === 'overlay.png') artifacts.overlay_png = out.path;
+          if (name === 'workspace.json') artifacts.workspace_json = out.path;
+          else if (name === 'metadata.json') artifacts.metadata_json = out.path;
+          else if (name === 'evidence.json') artifacts.evidence_json = out.path;
+          else if (['falcon_reuse','xihe_archive','xihe_personal'].includes(m.summary?.mode) && ['macro.png', 'sst.png', 'salinity.png', 'height.png', 'dynamics.png', 'hazard.png', 'fields.json', 'interpretation.md'].includes(name)) artifacts[name.replace('.', '_')] = out.path;
+          else if (name === 'overlay.png') artifacts.overlay_png = out.path;
           else if (name === 'ts_diagram.png') artifacts.ts_figure_png = out.path;
           else if (name === 'ts_diagram.pdf') artifacts.ts_figure_pdf = out.path;
           else if (name === 'figure.png' || (name.endsWith('.png') && !artifacts.figure_png)) artifacts.figure_png = out.path;
           else if (name === 'figure.pdf' || (name.endsWith('.pdf') && !artifacts.figure_pdf)) artifacts.figure_pdf = out.path;
+          else if (/^monthly_g\d+\.nc$/.test(name)) artifacts['group_' + name.slice(9, -3) + '_nc'] = out.path;
+          else if (name === 'monthly.csv') artifacts.monthly_csv = out.path;
+          else if (name === 'backtest.csv') artifacts.backtest_csv = out.path;
           else if (name === 'report.html') artifacts.report_html = out.path;
           else if (name === 'report.md') artifacts.report_md = out.path;
           else if (name.endsWith('.py')) artifacts.script_py = out.path;
@@ -250,7 +262,7 @@ export function createRunsStore(sessionId = '') {
     const runId = decorated?.manifest?.run_id;
     if (!runId) return decorated;
 
-    const inputPath = decorated.action === 'report' ? null :
+    const inputPath = decorated.action === 'report' || decorated.summary?.mode === 'directory' ? null :
       decorated.manifest?.inputs?.[0]?.path || (meta.inputPath ? resolve(meta.cwd || '.', meta.inputPath) : null);
     const source = meta.source || 'studio';
     try {
@@ -308,7 +320,7 @@ export function createRunsStore(sessionId = '') {
 
   function setPinned(runId, pinned) {
     if (!runs.has(runId)) {
-      throw new Error(`Run '${runId}' not found in active OceanDSH session ledger.`);
+      throw new Error(`Run '${runId}' not found in active OceanGPT session ledger.`);
     }
     if (pinned) pinnedIds.add(runId);
     else pinnedIds.delete(runId);

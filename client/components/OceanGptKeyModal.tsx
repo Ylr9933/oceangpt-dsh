@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Eye, EyeOff, KeyRound, Sparkles, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Sparkles, X } from 'lucide-react';
 import { oceanApi } from '../api/client';
 import { t, useLocale } from '../i18n';
-import { refreshStatusAndCatalog, showToast } from '../state/studioStore';
+import { patchStudio, getStudioState, showToast } from '../state/studioStore';
 
 export interface OceanGptPublicConfig {
   mode: 'oceangpt' | 'byok';
@@ -11,7 +11,11 @@ export interface OceanGptPublicConfig {
   source: 'env' | 'file' | 'none';
   keyPreview: string;
   apiBase: string;
-  forecastEndpoint: string;
+  provider?: 'gateway' | 'oceangraph';
+  verified: boolean;
+  baseLocked: boolean;
+  knowledgeReady: boolean;
+  models: { id: string }[];
   forecastBackendReady: boolean;
 }
 
@@ -25,8 +29,23 @@ export function OceanGptKeyModal({
   const locale = useLocale();
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [apiBase, setApiBase] = useState(config?.apiBase || 'https://api.oceangpt.org/v1');
-  const [forecastEndpoint, setForecastEndpoint] = useState(config?.forecastEndpoint || '');
+  const [apiBase, setApiBase] = useState(config?.apiBase || '');
+  const [provider, setProvider] = useState(config?.provider || 'gateway');
+  const direct = provider === 'oceangraph';
+  const current = (config?.provider || 'gateway') === provider;
+  const connected = current && config?.verified && config.apiBase === apiBase.trim() && !apiKey;
+  function switchTo(value:'gateway' | 'oceangraph') {
+    if (provider === value) return;
+    setProvider(value);
+    setApiBase(config?.provider === value && config.apiBase ? config.apiBase :
+      value === 'oceangraph' ? 'https://oceangraph.zjukg.cn' : '');
+    setApiKey('');
+    setShowKey(false);
+    setErr('');
+  }
+  function updateConfig(oceangpt: OceanGptPublicConfig) {
+    patchStudio({ statusInfo: { ...getStudioState().statusInfo, oceangpt } }, { syncToHost: false });
+  }
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
@@ -40,23 +59,26 @@ export function OceanGptKeyModal({
 
   async function handleSave() {
     setErr('');
-    if (!apiKey.trim() && !config?.configured) {
+    if (!apiKey.trim() && (!config?.configured || !current)) {
       setErr(t('ogpt.errEmptyKey', undefined, locale));
       return;
     }
     setSaving(true);
     try {
-      await oceanApi('config', {
+      const result = await oceanApi('config', {
         body: {
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          apiBase: apiBase.trim(),
-          forecastEndpoint: forecastEndpoint.trim(),
+          apiBase: apiBase.trim(), provider,
+          verify: true,
         },
       });
-      await refreshStatusAndCatalog();
-      showToast(t('ogpt.toastSaved', undefined, locale));
-      onClose();
+      updateConfig(result);
+      setApiBase(result.apiBase);
+      setApiKey('');
+      setShowKey(false);
+      showToast(t(direct ? 'graph.verified' : 'gateway.connected'));
     } catch (e: any) {
+      await oceanApi('config').then(updateConfig).catch(() => {});
       setErr(e?.message || 'Failed to save OceanGPT configuration.');
     } finally {
       setSaving(false);
@@ -67,8 +89,8 @@ export function OceanGptKeyModal({
     setErr('');
     setSaving(true);
     try {
-      await oceanApi('config', { body: { clear: true } });
-      await refreshStatusAndCatalog();
+      const result = await oceanApi('config', { body: { clear: true } });
+      updateConfig(result);
       showToast(t('ogpt.toastCleared', undefined, locale));
       onClose();
     } catch (e: any) {
@@ -78,7 +100,7 @@ export function OceanGptKeyModal({
     }
   }
 
-  const isPro = Boolean(config?.configured);
+  const isPro = current && Boolean(config?.configured);
 
   const node = (
     <div className="oc-palette-overlay" onMouseDown={onClose} role="dialog" aria-modal="true" aria-label={t('ogpt.modalTitle', undefined, locale)}>
@@ -94,9 +116,15 @@ export function OceanGptKeyModal({
         </div>
 
         <div className="oc-key-body">
+          <div className="oc-chip-group">
+            {(['gateway', 'oceangraph'] as const).map(value => <button key={value} type="button"
+              className={'oc-chip' + (provider === value ? ' is-on' : '')} aria-pressed={provider === value}
+              disabled={saving || config?.baseLocked} onClick={() => switchTo(value)}>
+              {t(value === 'gateway' ? 'graph.gateway' : 'graph.direct')}</button>)}
+          </div>
           <div className="oc-key-status-bar">
-            <span className={`ocean-pill ${isPro ? 'ocean-pill-ok' : 'ocean-pill-sun'}`}>
-              <Sparkles size={11} /> {t(isPro ? 'ogpt.modeKey' : 'ogpt.modeByok', undefined, locale)}
+            <span className={`ocean-pill ${connected ? 'ocean-pill-ok' : 'ocean-pill-sun'}`}>
+              <Sparkles size={11} /> {t(connected ? (direct ? 'graph.verified' : 'gateway.connected') : isPro ? 'ogpt.modeKey' : 'ogpt.modeByok', undefined, locale)}
             </span>
             {isPro && config?.keyPreview && (
               <span className="ocean-mono ocean-muted" style={{ fontSize: 11 }}>
@@ -109,49 +137,32 @@ export function OceanGptKeyModal({
             {t('ogpt.modalDesc', undefined, locale)}
           </p>
 
-          <div className="oc-tier-grid">
-            <div className={`oc-tier-card ${!isPro ? 'is-active' : ''}`}>
-              <div className="oc-tier-title">
-                <strong>{t('ogpt.tierFreeTitle', undefined, locale)}</strong>
-                <span className="ocean-pill ocean-pill-ok" style={{ height: 19, fontSize: 10 }}>{t('ogpt.tierFreeBadge', undefined, locale)}</span>
-              </div>
-              <ul>
-                <li><Check size={11} /> {t('ogpt.featDshModel', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featLocalAnalysis', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featLocalPlot', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featPublicData', undefined, locale)}</li>
-              </ul>
-            </div>
-
-            <div className={`oc-tier-card ${isPro ? 'is-active' : ''}`}>
-              <div className="oc-tier-title">
-                <strong>{t('ogpt.tierKeyTitle', undefined, locale)}</strong>
-                <span className="ocean-pill ocean-pill-accent" style={{ height: 19, fontSize: 10 }}>{t('ogpt.tierKeyBadge', undefined, locale)}</span>
-              </div>
-              <ul>
-                <li><Check size={11} /> {t('ogpt.featAllFree', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featCloudModel', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featProData', undefined, locale)}</li>
-                <li><Check size={11} /> {t('ogpt.featXiheForecast', undefined, locale)}</li>
-              </ul>
-            </div>
+          {connected && config && <div className="ocean-row" role="status">
+            <span className="ocean-pill">{config.knowledgeReady ? t(direct ? 'graph.direct' : 'gateway.knowledge') : t('gateway.noKnowledge')}</span>
+            {config.models.map(m => <span className="ocean-pill ocean-pill-ok" key={m.id}>{m.id === 'xihe' ? 'XiHe' : 'WenHai'}</span>)}
+            {!config.forecastBackendReady && <span className="ocean-pill">{t('gateway.noForecast')}</span>}
+          </div>}
+          <div className="ocean-field">
+            <label htmlFor="ocean-base">{t(direct ? 'graph.address' : 'ogpt.apiBaseLabel')}</label>
+            <input id="ocean-base" type="url" className="ocean-input ocean-mono" autoComplete="off"
+              disabled={config?.baseLocked || saving} placeholder={direct ? 'https://oceangraph.zjukg.cn' : 'https://gateway.example/v1'} value={apiBase}
+              onChange={e => setApiBase(e.target.value)} />
+            <small className="ocean-muted">{t(direct ? 'graph.note' : 'gateway.trust')}</small>
           </div>
 
-          {!config?.forecastBackendReady && (
-            <div className="ocean-warning-box" style={{ fontSize: 11.5 }}>
-              {t('ogpt.forecastPendingNote', undefined, locale)}
-            </div>
-          )}
-
           <div className="ocean-field">
-            <label>{t('ogpt.keyInputLabel', undefined, locale)}</label>
+            <label htmlFor="ocean-key">{t(direct ? 'graph.token' : 'ogpt.keyInputLabel', undefined, locale)}</label>
             <div className="oc-key-input-row">
               <input
+                id="ocean-key"
+                autoFocus
+                disabled={saving || config?.source === 'env'}
+                onKeyDown={e => { if (e.key === 'Enter' && !saving) void handleSave(); }}
                 type={showKey ? 'text' : 'password'}
                 className="ocean-input ocean-mono"
                 value={apiKey}
                 onChange={e => setApiKey(e.target.value)}
-                placeholder={isPro ? t('ogpt.keyReplacePlaceholder', undefined, locale) : 'ogpt-xxxxxxxxxxxxxxxx'}
+                placeholder={isPro ? t('ogpt.keyReplacePlaceholder', undefined, locale) : direct ? 'OceanGraph Token' : 'ogpt-xxxxxxxxxxxxxxxx'}
                 autoComplete="off"
               />
               <button
@@ -165,32 +176,8 @@ export function OceanGptKeyModal({
             </div>
           </div>
 
-          <details className="oc-adv-panel">
-            <summary>{t('ogpt.advEndpoints', undefined, locale)}</summary>
-            <div className="oc-adv-body">
-              <div className="ocean-field">
-                <label>{t('ogpt.apiBaseLabel', undefined, locale)}</label>
-                <input
-                  type="text"
-                  className="ocean-input ocean-mono"
-                  value={apiBase}
-                  onChange={e => setApiBase(e.target.value)}
-                  placeholder="https://api.oceangpt.org/v1"
-                />
-              </div>
-              <div className="ocean-field">
-                <label>{t('ogpt.forecastEndpointLabel', undefined, locale)}</label>
-                <input
-                  type="text"
-                  className="ocean-input ocean-mono"
-                  value={forecastEndpoint}
-                  onChange={e => setForecastEndpoint(e.target.value)}
-                  placeholder={t('ogpt.forecastEndpointPlaceholder', undefined, locale)}
-                />
-              </div>
-            </div>
-          </details>
-
+          {direct && <a href="https://oceangraph.zjukg.cn/quick-start/" target="_blank" rel="noopener noreferrer">{t('graph.get')}</a>}
+          {config?.source === 'env' && <div className="ocean-muted">{t('ogpt.env')}</div>}
           {err && <div className="ocean-error-box">{err}</div>}
 
           <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
@@ -203,8 +190,8 @@ export function OceanGptKeyModal({
               <button type="button" className="ocean-btn ocean-btn-sm" onClick={onClose}>
                 {t('live.close', undefined, locale)}
               </button>
-              <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={saving} onClick={() => void handleSave()}>
-                {t('ogpt.saveBtn', undefined, locale)}
+              <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={saving || !apiBase.trim()} onClick={() => void handleSave()}>
+                {t(saving ? 'gateway.checking' : config?.source === 'env' ? 'gateway.verify' : 'gateway.save')}
               </button>
             </div>
           </div>

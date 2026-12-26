@@ -6,15 +6,28 @@ import { OceanWaveIcon } from '../components/Icons';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
 import { getStudioState, patchStudio, selectActiveDataset, subscribeStudio } from '../state/studioStore';
 
-export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorkspaces, inputActions }: any) {
+export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorkspaces, inputActions, useInput }: any) {
   const [open, setOpen] = useState(false);
   const [datasets, setDatasets] = useState<any[]>([]);
   const [rect, setRect] = useState<{ left: number; bottom: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const Portal = useDocumentPortal?.();
-  const wsDir = useWorkspaces?.((w: any) => w.current?.path || w.active?.path) || '';
+  const wsDir = useWorkspaces?.((w: any) => w.items?.find((item:any) => item.sessionIds?.includes(sessionId))?.path
+    || w.current?.path || w.active?.path) || '';
   const studio = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const draft = useInput?.((s:any) => s?.draft);
+  const phase = useInput?.((s:any) => s?.phase);
+  const attachments = useInput?.((s:any) => s?.attachmentIds?.length);
+  useEffect(() => {
+    if (!inputActions || !ctx?.composers) return;
+    const key = sessionId || '';
+    const handle = { actions:inputActions, draft, phase, attachments };
+    ctx.composers.set(key, handle);
+    return () => {
+      if (ctx.composers.get(key) === handle) ctx.composers.delete(key);
+    };
+  }, [ctx, sessionId, inputActions, draft, phase, attachments]);
   const connected = sessionId === studio.sessionId;
   const activePath = connected ? studio.activePath : '';
   const locale = useLocale();

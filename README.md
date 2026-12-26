@@ -1,95 +1,97 @@
-# OceanGPT for DSH — AI Research Assistant for Oceanographers
+<div align="center">
+  <h1>OceanGPT for DeepSeek Harness</h1>
+  <p>Choose a region, map the ocean, and ask about the evidence behind a result.</p>
+  <p>
+    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip"><strong>Download installer</strong></a> ·
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#first-map">First map</a> ·
+    <a href="./README_zh.md" lang="zh-Hans">&#31616;&#20307;&#20013;&#25991;</a>
+  </p>
+  <p>
+    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Ylr9933/oceangpt-dsh?color=087e85"></a>
+    <a href="https://github.com/Ylr9933/oceangpt-dsh/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Ylr9933/oceangpt-dsh/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+    <a href="./LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-255779"></a>
+  </p>
+</div>
 
-**OceanGPT for DSH** brings local NetCDF data workflows, scientific Python/MATLAB execution, publication-grade visualization, public ocean data acquisition, and forecast evaluation directly beside your conversation in **DeepSeek Harness (DSH)**.
+OceanGPT adds a marine science workbench to your **standard DSH conversation**. Open a NetCDF file, inspect units and missing values, compare forecasts, or connect a figure to the papers that might explain it. You can start with synthetic data and make a local map without a model or an OceanGPT key.
 
-Users work out of the box with their own DSH model key (free, unlimited local analysis, plotting, and public data downloads). Configure an optional **OceanGPT Key** only when you need managed OceanGPT models, professional data services, or XiHe cloud forecast services.
+## Quick start
 
----
+Use the [prebuilt ZIP](https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip) for the DSH **web** profile. The first installation downloads Python dependencies. The bundle includes the compiled workbench.
 
-## 1. One-Command Installation
+**Before installing** · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) CLI (tested with `0.3.0-rc.3`) · [Node.js](https://nodejs.org/) `^24.22.3 || >=26.13.1` · [pnpm](https://pnpm.io/installation) · Python 3.11–3.13 or [uv](https://docs.astral.sh/uv/).
 
-### Requirements
-- **DeepSeek Harness** `^0.3.0-rc.3`
-- **Node.js** `24.22.3+` and `npm`
-- **Python** `3.11`–`3.13` (or [`uv`](https://docs.astral.sh/uv/) for faster setup)
+1. Extract the entire ZIP to a writable folder you plan to keep. Close DSH before updating.
+2. **Windows** — double-click `install.cmd`. **macOS or Linux** — open the extracted `oceangpt-dsh` folder in a terminal and run `sh install.sh`.
+3. Wait for **Ready**, then run `dsh web`. Start a standard conversation in a writable workspace and click **OceanGPT** above the input box. The workbench opens beside the conversation.
 
-### Install
+The installer creates an isolated Python environment, registers the folder, and checks that DSH includes the plugin. Keep the folder in place while it is linked. [Release files and checksums](https://github.com/Ylr9933/oceangpt-dsh/releases/latest)
+
+<details>
+<summary>Already in DSH, installing from source, or updating?</summary>
+
+- **Local folder** — in a DSH installation that supports local plugins, open **Plugins → Add plugin** and select the extracted folder containing `package.json`. Enable it and reopen DSH. In OceanGPT, choose a package index and click **One-Click Setup**. You can expand the installation log.
+- **From source** — clone this repository and run the following in the checkout. The installer builds the frontend with npm before setting up Python and registering the plugin.
+
 ```sh
+git clone https://github.com/Ylr9933/oceangpt-dsh.git
+cd oceangpt-dsh
 npm run install:plugin
 ```
 
-This single command:
-1. Installs Node build dependencies and compiles the companion **OceanGPT Studio** right-sidebar panel (`client/dist/panel.js`).
-2. Creates a private `.venv`, installs the scientific Python stack (`numpy`, `scipy`, `xarray`, `netCDF4`, `h5netcdf`, `matplotlib`, `gsw`, `cmocean`, `pandas`, with automatic Tsinghua PyPI fallback if needed), and links a sibling `OceanGraph` checkout when present.
-3. Registers the plugin into your DSH `web` profile (`dsh plugin --profile web add <checkout-path>`).
+- **Update** — extract a fresh ZIP into a new folder, run its installer and restart DSH. Check the new installation before removing an old folder. When the installer finds the previous `oceandsh` plugin in this profile it replaces that registration. Python imports, saved workspace records and existing configuration paths remain compatible.
+- **Remove** — run `dsh plugin --profile web remove oceangpt-dsh`, then restart DSH. The workspace and any settings in `~/.oceangpt` remain on disk.
 
-> **Manual DSH install**: run `npm run setup && npm run build`, then open **DSH → Plugins → Add Plugin** and enter the absolute repository path. Set `OCEANDSH_PYTHON` to reuse an existing scientific Python executable.
+</details>
 
----
+<a id="first-map"></a>
+## Make your first map
 
-## 2. Two Usage Modes & OceanGPT Key Configuration
+In **Data**, select **Plot offline example**. OceanGPT creates or reuses a synthetic South China Sea dataset and opens **Plot**. The map shows sea surface temperature in °C. Triangles flag two deliberately inserted outliers. Export PNG or PDF, or click **Discuss** to send the figure to your configured DSH model.
 
-| Capability | Own Model Key (BYOK · Free) | OceanGPT Key (Optional) |
-|---|---|---|
-| Use your configured DSH model (DeepSeek, etc.) | Yes (Default) | Optional |
-| Local NetCDF & TEOS-10 analysis | Unlimited | Unlimited |
-| Local publication plotting & code execution | Unlimited | Unlimited |
-| Public ocean data download (NOAA OISST/ERSST, Argo) | Unlimited | Unlimited |
-| Managed OceanGPT cloud models | — | Yes |
-| Professional ocean data services | — | Yes |
-| XiHe / WenHai cloud forecast services | — | Yes (coming soon) |
+| Pick a region and inspect the data | Inspect the map and its flagged values |
+| :---: | :---: |
+| [![OceanGPT Data tab with the South China Sea selection](./docs/screenshots/start-en.png)](./docs/screenshots/start-en.png) | [![Synthetic sea surface temperature map with two flagged outliers](./docs/screenshots/plot-en.png)](./docs/screenshots/plot-en.png) |
 
-### Configuring OceanGPT Key (Optional)
-1. Click **Free Local / OceanGPT Key** in the top bar of the **OceanGPT Studio** right sidebar.
-2. Paste your `OceanGPT Key` (stored locally with user-only permissions in `~/.oceangpt/config.json`) — or export `OCEANGPT_API_KEY` in your environment.
-3. Without a key, every local data, analysis, plotting, QC, Argo, extremes, hindcast evaluation, and reporting feature remains permanently free and unlimited.
+The example uses synthetic values for demonstration. A map baselayer can still request online tiles. Your own NetCDF analysis and plotting run locally.
 
----
+## Continue in chat
 
-## 3. Three Core Skills & Three Real Cases
+**Ask OceanGPT** carries the current region, file and selected results into the conversation. Preview the context, add a comparison or pin a record, then send or save a draft. The assistant can use **8 skills and 24 ocean tools** alongside DSH's usual tools.
 
-OceanGPT automatically identifies user intent across **3 core skills**, executes native tools, saves results locally, and syncs live to the companion panel:
-
-| Skill | Scope | Real User Prompt Example |
-|---|---|---|
-| **`ocean-data`** (Ocean Data) | Search, download, and crop regional NetCDF & Argo datasets | *"Download 2025 East China Sea sea surface temperature data"* |
-| **`ocean-analysis`** (Ocean Analysis) | Batch NetCDF inspection, statistics, TEOS-10, QARTOD QC, extremes, publication plots & Python/MATLAB codegen | *"Analyze all .nc files in the current directory and plot monthly mean SST"* |
-| **`ocean-forecast`** (Ocean Forecast) | XiHe / WenHai forecast queries & visualization, persistence baseline, multi-model Taylor evaluation | *"Use XiHe to inspect 7-day ocean current changes near Zhoushan"* |
-
-### Case 1 — Ocean Data: 2025 East China Sea SST
-Ask *"Download 2025 East China Sea sea surface temperature data"* (or select **East China Sea + Full Year 2025** in **Data**). `ocean_download` automatically splits annual NOAA OISST v2.1 requests into quarterly ERDDAP chunks with mirror/retry fallback and saves the stitched NetCDF directly to `data/ocean/noaa/`.
-
-### Case 2 — Ocean Analysis: Batch Directory Monthly Mean SST
-Ask *"Analyze all .nc files in the current directory and plot monthly mean SST"*. `ocean_inspect({ path: "." })` inventories all local `.nc` files, and `ocean_run_code` executes Unicode-safe `xarray` + `cmocean` + offline Natural Earth coastlines (`draw_land_mask`), saving PNG & PDF figures locally and displaying them immediately in **OceanGPT Studio**.
-
-### Case 3 — Ocean Forecast: 7-Day Zhoushan Currents (XiHe)
-Ask *"Use XiHe to inspect 7-day ocean current changes near Zhoushan"*. When the XiHe cloud forecast endpoint is connected with an OceanGPT Key, OceanGPT routes directly to cloud forecasts; before launch (or in Free Local Mode), it focuses Zhoushan `[121, 29, 125, 32]`, explains key activation transparently, and lets you inspect any local XiHe/WenHai NetCDF files, run a persistence baseline, or evaluate multi-model hindcasts with Taylor diagrams.
-
----
-
-## Native Tools & CLI
-
-OceanGPT registers 22 native tools under the 3 core skills:
-
-| Workflow | Tools |
+| Goal | Try asking |
 |---|---|
-| Runtime & View | `ocean_health`, `ocean_catalog`, `ocean_studio_focus` |
-| Ocean Data | `ocean_sample`, `ocean_download`, `ocean_erddap_search`, `ocean_float_search`, `ocean_float`, `ocean_subset` |
-| Ocean Analysis | `ocean_inspect`, `ocean_summary`, `ocean_quality`, `ocean_argo`, `ocean_events`, `ocean_plot`, `ocean_code`, `ocean_run_code`, `ocean_reproduce`, `ocean_report`, `ocean_graph` |
-| Ocean Forecast | `ocean_forecast`, `ocean_evaluate` |
+| Check the sample | Which cells look suspicious? Report the quality rules, units and number of flagged cells. Keep the original file intact. |
+| Work with real data | Download NOAA OISST for 115–120°E, 10–16°N on 1–2 January 2020. Map the two days with a shared color scale. |
+| Evaluate a forecast | Backtest a three-day persistence forecast on my daily SST series. Report the valid pairs and RMSE for each lead. |
+| Check a scientific claim | Use my pinned papers to test whether river discharge explains the observed salinity difference. Separate evidence, counterexamples and missing observations. |
 
-**Unattended CLI**:
-```sh
-.venv/bin/oceandsh --action inspect --params '{"path":"."}'
-```
+**Research** supports literature reviews, comparing a proposal with previous work, generating hypotheses and checking claims. The DSH model selects the steps. Inspect run IDs, sources and date ranges before relying on an interpretation.
 
-**Verification**:
-```sh
-npm run check:english
-npm run typecheck
-npm run build
-npm test
-npm run test:py
-```
+## What needs a connection?
 
-See [Architecture](docs/architecture.md), [Scientific methods and limits](docs/methods.md), and [OceanGraph integration](docs/oceangraph.md).
+| Capability | Requirements |
+|---|---|
+| Local data, plots, TEOS-10, QARTOD checks, backtests and reports | Scientific Python environment. MATLAB execution additionally needs MATLAB. |
+| Chat and research synthesis | A DSH model. Attached context goes to the configured model provider when sent. |
+| NOAA and Argo downloads | Internet access to the data provider. |
+| Literature and news | **Research → Public** sends search terms to public providers. **Local index** searches previously collected records. The local dataset is limited to indexed material. [OceanGraph options](./docs/oceangraph.md) |
+| XiHe and forecasts | Local forecast files, an accessible archive, or a separately deployed model or service. Archive retrieval does not run fresh inference. Weights and private servers are excluded. [Available dates and deployment](./docs/self-hosted.md) |
+
+Optional service credentials saved through the plugin are stored in plaintext under `~/.oceangpt/config.json`. Keep that file private. See the [gateway guide](./docs/gateway.md) for environment variables and the [scientific methods](./docs/methods.md) for assumptions.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Installer cannot find DSH | Run `dsh --version` and `pnpm --version` in the same terminal. Set `DSH_BIN` to a CLI path if needed. |
+| Studio is missing | Restart the same DSH profile. The installer defaults to `web` and respects `DSH_HOME`. Set `OCEANGPT_DSH_PROFILE` before installing for another existing profile. |
+| Python setup stalls | Expand **Installation log**, check the package index and retry. Set `OCEANDSH_PYTHON` to an existing compatible interpreter with all dependencies, or unset it to use the private environment. |
+| Plot works but chat does not | Configure a model in DSH and open a standard conversation in the workspace. |
+
+## Development
+
+Use `npm ci`, `npm run build` and `npm run setup` in a source checkout. Run `npm run typecheck`, `npm test` and `npm run test:py`. Set `OCEANDSH_LIVE=1` to include live NOAA and Argo checks. `python scripts/release.py` builds the ZIP, tarball and checksums under `artifacts/release`.
+
+[Architecture](./docs/architecture.md) · [OceanGraph](https://github.com/OceanGPT/OceanGraph) · [Report an issue](https://github.com/Ylr9933/oceangpt-dsh/issues) · [MIT license](./LICENSE) · [Third-party notices](./NOTICE)

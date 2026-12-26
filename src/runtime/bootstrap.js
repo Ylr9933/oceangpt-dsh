@@ -15,13 +15,13 @@ export function createRuntimeBootstrap(subprocess) {
 
   function appendLog(line) {
     if (!line) return;
-    const lines = String(line).split(/\r?\n/).filter(Boolean);
+    const lines = String(line).replace(/(https?:\/\/)[^\s/]+@/gi, '$1[redacted]@').split(/\r?\n/).filter(Boolean);
     state.logs = [...state.logs, ...lines].slice(-120);
   }
 
   async function getStatus(signal) {
     const exe = resolvePythonExecutable();
-    if (!exe || !existsSync(exe)) {
+    if (state.status === 'running' || !exe || !existsSync(exe)) {
       return {
         ready: false,
         executable: null,
@@ -53,7 +53,7 @@ export function createRuntimeBootstrap(subprocess) {
     }
     state = {
       status: 'running',
-      logs: [`Initializing OceanDSH scientific runtime in ${PLUGIN_ROOT}...`],
+      logs: [`Initializing OceanGPT scientific runtime in ${PLUGIN_ROOT}...`],
       startedAt: new Date().toISOString(),
       finishedAt: null,
       error: null,
@@ -86,7 +86,7 @@ export function createRuntimeBootstrap(subprocess) {
     child.on('close', code => {
       activeChild = null;
       state.finishedAt = new Date().toISOString();
-      if (code === 0 && existsSync(VENV_PYTHON)) {
+      if (code === 0 && existsSync(resolvePythonExecutable() || VENV_PYTHON)) {
         state.status = 'done';
         appendLog('Scientific Python environment is ready.');
       } else {

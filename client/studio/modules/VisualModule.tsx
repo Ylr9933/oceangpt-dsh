@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, MessageSquare, Play } from 'lucide-react';
-import { sendToAgent } from '../../api/client';
+import { handoff } from '../../api/agent';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
@@ -95,13 +95,15 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       if (k === 'currents') counts.currents += 1;
       else if (k === 'section') counts.section += 1;
       else if (k === 'timeseries') counts.timeseries += 1;
-      else counts.map += 1;
+      else if (k === 'map') counts.map += 1;
     }
     return counts;
   }, [plotRuns]);
 
   const featuredRun = state.featuredRunId ? plotRuns.find(r => r.runId === state.featuredRunId) || null : null;
   const featuredIsCodeFig = Boolean(featuredRun && featuredRun.action === 'run_code' && featuredRun.artifactUrls?.figure_png);
+  const atlas = featuredRun?.summary?.kind === 'monthly_sst' && Array.isArray(featuredRun.summary.groups) ? featuredRun : null;
+  const standalone = Boolean(atlas || featuredIsCodeFig);
   const lastPlot = state.lastResults.plot;
   const lastPlotMatches = Boolean(
     lastPlot
@@ -113,7 +115,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     () => plotRuns.find(r => r.action === 'plot' && (r.inputPath || r.primaryDatasetPath) === targetPath && (r.summary?.kind || 'map') === plotKind) || null,
     [plotRuns, targetPath, plotKind],
   );
-  const plotRes = featuredIsCodeFig && featuredRun
+  const plotRes = standalone && featuredRun
     ? { ...featuredRun, artifact_urls: featuredRun.artifactUrls, _path: targetPath, manifest: { run_id: featuredRun.runId, params: featuredRun.params } }
     : lastPlotMatches
       ? lastPlot
@@ -146,6 +148,11 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
 
   const compareRunA = compareIds[0] ? plotRuns.find(r => r.runId === compareIds[0]) || null : null;
   const compareRunB = compareIds[1] ? plotRuns.find(r => r.runId === compareIds[1]) || null : null;
+
+  useEffect(() => {
+    const runIds = (compareMode ? [compareRunA?.runId, compareRunB?.runId] : [currentRunId]).filter(Boolean) as string[];
+    patchStudio({displayedPlot:{file:targetPath || '',runIds,dirty:plotParamsDirty}});
+  }, [compareMode, compareRunA?.runId, compareRunB?.runId, targetPath, currentRunId, plotParamsDirty]);
 
   function toggleCompareMode() {
     if (compareMode) {
@@ -209,6 +216,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const subPath = sub?.artifacts?.dataset_nc || sub?.summary?.output_path;
     if (subPath) {
       await selectScopedDataset('visual', subPath);
+      patchStudio({ lastAutoSwitch: { slot: 'visual', previousPath: targetPath, nextPath: subPath, action: 'subset' } }, { syncToHost: false });
       showToast(t('hci.toastSubsetSwitched', undefined, locale));
     }
   }
@@ -229,7 +237,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       file: run.inputPath || run.primaryDatasetPath || t('live.unknown'),
       caption: describePlotRun(run),
     }, locale);
-    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    const res = await handoff(ctx, state, 'visualization', prompt, [run.runId]);
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
@@ -238,7 +246,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       a: describePlotRun(pair[0]),
       b: describePlotRun(pair[1]),
     }, locale);
-    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    const res = await handoff(ctx, state, 'visualization', prompt, pair.map(r => r.runId));
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
@@ -260,7 +268,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     setManualVmin(params.vmin != null ? String(params.vmin) : '');
     setManualVmax(params.vmax != null ? String(params.vmax) : '');
     setQuiverStep(params.quiver_step != null ? String(params.quiver_step) : 'auto');
-  }, [targetPath, plotRes, targetMeta]);
+  }, [targetPath, currentRunId, targetMeta, plotKind]);
 
   async function loadBenchmark() {
     const res = await executeStudioAction('sample');
@@ -278,7 +286,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       file: targetPath || t('live.unknown'),
       caption: currentCaption || displayedKind,
     }, locale);
-    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    const res = await handoff(ctx, state, 'visualization', prompt, [currentRunId || '']);
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
@@ -325,7 +333,29 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
         />
       )}
 
-      {plotParamsDirty && (
+      {atlas && !compareMode && <div className="oc-card">
+        <div className="oc-card-h"><strong>{t('atlas.batchCounts', { n: atlas.summary.included, total: atlas.summary.scanned })}</strong>
+          <a download href={atlas.artifactUrls.monthly_csv} className="ocean-btn ocean-btn-sm">CSV</a>
+        </div>
+        <div className="oc-card-b">
+          <div className="ocean-muted">{t('atlas.sampleNote')}</div>
+          {atlas.summary.groups.map((g: any) => <div key={g.group}>
+            <div className="ocean-row">
+              <strong>G{g.group} · {g.start} → {g.end}</strong>
+              {g.synthetic && <span className="ocean-pill ocean-pill-sun">{t('ds.origin.benchmark')}</span>}
+              <a download href={atlas.artifactUrls['group_' + g.group + '_nc']} className="ocean-btn ocean-btn-sm">NetCDF</a>
+            </div>
+            <details><summary>{t('atlas.samples', { n: g.samples, dup: g.duplicates })}</summary>
+              {g.files.map((path: string) => <div className="ocean-muted" style={{overflowWrap:'anywhere'}} key={path}>{path}</div>)}
+            </details>
+          </div>)}
+          {!!atlas.summary.skipped?.length && <details><summary>{t('atlas.skipped', { n: atlas.summary.skipped.length })}</summary>
+            {atlas.summary.skipped.map(([path, reason]: string[]) => <div key={path} style={{overflowWrap:'anywhere'}}>{path} · {reason}</div>)}
+          </details>}
+        </div>
+      </div>}
+      {standalone && !compareMode && <button type="button" className="ocean-btn" onClick={() => patchStudio({ featuredRunId: '', featuredFigureUrl: '', featuredPdfUrl: '', featuredCaption: '' })}>{t('atlas.backToPlot')}</button>}
+      {!standalone && plotParamsDirty && (
         <div className="oc-dirty-bar" role="status">
           <span>{t('hci.dirtyPlot', undefined, locale)}</span>
           <button
@@ -376,7 +406,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 key={kindId}
                 type="button"
                 className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
-                aria-pressed={plotKind === kindId} onClick={() => patchStudio({ plotKind: kindId })}
+                aria-pressed={plotKind === kindId} onClick={() => patchStudio({ plotKind: kindId, featuredRunId: '', featuredFigureUrl: '', featuredPdfUrl: '', featuredCaption: '' })}
               >
                 <div className="oc-mode-tile-top">
                   <span>{title}</span>
@@ -387,6 +417,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
             ))}
           </div>
 
+          <button className="ocean-btn" type="button" disabled={Boolean(state.busyAction) || !state.statusInfo?.ready}
+            onClick={() => { setCompareMode(false); void executeStudioAction('plot', {kind:'monthly_sst', path:'.'}); }}>
+            {t('atlas.runMonthly')}
+          </button>
           <DatasetPicker
             label={t('ds.picker.visualLabel', undefined, locale)}
             scope={scope}

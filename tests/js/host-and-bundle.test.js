@@ -7,13 +7,47 @@ import test from 'node:test';
 import { Script, createContext } from 'node:vm';
 import { createOceanApiHandlers } from '../../src/api/routes.js';
 import { createRunsStore } from '../../src/api/runs-store.js';
-import { apply as applyHost } from '../../src/index.js';
+import { apply as applyHost, restoreStandardAgent } from '../../src/index.js';
 import { resolvePythonExecutable } from '../../src/runtime/python-bridge.js';
 import { TOOL_SPECS } from '../../src/tools/catalog.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
-test('host plugin registers 22 ocean tools with presentationMeta, 3 OceanGPT skills, 2 system prompts, and clean disposal', () => {
+test('installation and legacy launchers leave DSH presets and standard tools intact', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const bundle = readFileSync(join(ROOT, manifest.dsh.bundle.patch), 'utf8');
+  const legacy = readFileSync(join(ROOT, 'scripts/ocean-preset.patch.yml'), 'utf8');
+  assert.match(bundle, /- id: oceangpt-dsh\s+name: oceangpt-dsh/);
+  assert.doesNotMatch(bundle + legacy, /agent-preset|preset-oceangpt|selectedDefault|\ballow:/);
+});
+
+test('only an old OceanGPT choice is moved to standard and active turns stay locked', async () => {
+  const updates = [], selected = [];
+  const scope = {
+    settings: {
+      describe: () => [{ ns: 'agent-preset-registry', revision: 4, user: { selectedDefault: 'oceangpt' } }],
+      update: (...args) => updates.push(args),
+    },
+    agents: { list: () => [{ session: 'chat' }, { session: 'oceangpt', locked: true }, { session: 'oceangpt' }] },
+    agentPresets: {
+      defaultId: 'oceangpt',
+      presetForSession: session => session,
+      async select(agent, id) {
+        if (agent.locked) throw Object.assign(new Error('locked'), { code: 'agent-preset/locked' });
+        selected.push([agent.session, id]);
+      },
+    },
+  };
+  await restoreStandardAgent(scope);
+  assert.deepEqual(updates, [['agent-preset-registry', { selectedDefault: 'standard' }, 4]]);
+  assert.deepEqual(selected, [['oceangpt', 'standard']]);
+  scope.agentPresets.defaultId = 'chat';
+  scope.agents.list = () => [];
+  await restoreStandardAgent(scope);
+  assert.equal(updates.length, 1);
+});
+
+test('host plugin registers 24 ocean tools with presentationMeta, 8 OceanGPT skills, 2 system prompts, and clean disposal', () => {
   const disposers = [];
   const tools = [];
   const skills = [];
@@ -48,7 +82,9 @@ test('host plugin registers 22 ocean tools with presentationMeta, 3 OceanGPT ski
   applyHost(ctx);
 
   assert.equal(tools.length, Object.keys(TOOL_SPECS).length);
-  assert.equal(tools.length, 22);
+  assert.equal(tools.length, 24);
+  assert.deepEqual(tools.map(tool => tool.name).sort(),
+    Object.keys(TOOL_SPECS).map(key => key === 'oceangraph' ? 'ocean_graph' : 'ocean_' + key).sort());
   for (const t of tools) {
     assert.ok(t.name.startsWith('ocean_'));
     assert.equal(typeof t.output.presentationMeta, 'function');
@@ -57,11 +93,16 @@ test('host plugin registers 22 ocean tools with presentationMeta, 3 OceanGPT ski
     assert.deepStrictEqual(meta, JSON.parse(JSON.stringify(meta)));
     assert.equal(Object.hasOwn(meta.oceandshCard, 'citations'), false);
   }
-  assert.equal(skills.length, 3);
-  assert.deepStrictEqual(skills.map(s => s.name), ['ocean-data', 'ocean-analysis', 'ocean-forecast']);
+  assert.equal(skills.length, 8);
+  assert.deepStrictEqual(skills.map(s => s.name), ['ocean-data', 'ocean-analysis', 'ocean-forecast', 'ocean-visualization',
+    'ocean-deepresearch', 'ocean-idea-grounding', 'ocean-idea-generate', 'ocean-claim-check']);
   assert.equal(prompts.length, 2);
   assert.equal(prompts[0].name, 'oceandsh:scientist');
+  assert.doesNotMatch(prompts[0].text, /You are OceanGPT/);
+  assert.match(prompts[0].text, /ocean_study/);
+  assert.ok(skills.every(skill => skill.content.includes('ocean_inspect')));
   assert.equal(prompts[1].name, 'oceandsh:live-context');
+  assert.equal(prompts[1].text({}), '');
   assert.equal(routes.length, 12);
 
   for (const d of disposers) d();
@@ -111,6 +152,7 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
 
   let loadedModule = null;
   const mockReact = {
+    Component: class {},
     createElement: () => null,
     Fragment: Symbol('Fragment'),
     forwardRef: fn => fn,
@@ -142,7 +184,7 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
   });
 
   new Script(code, { filename: 'client/dist/panel.js' }).runInContext(sandbox);
-  assert.ok(loadedModule && loadedModule.id === 'oceandsh');
+  assert.ok(loadedModule && loadedModule.id === 'oceangpt-dsh');
 
   const exports = loadedModule.factory(id => {
     if (id === 'react') return mockReact;
@@ -195,7 +237,7 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
   assert.ok(injectedSlots.includes('tool.call.toolview'));
   assert.ok(injectedSlots.includes('conversation.session.panel.section'));
   assert.equal(registeredTabTypes[0].id, 'oceandsh/studio');
-  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, 22);
+  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, Object.keys(TOOL_SPECS).length);
 });
 
 test('contextStore, SSE events stream, save_script safety, and disk run hydration work end-to-end', async () => {
@@ -438,9 +480,21 @@ test('repository passes English-only gate and npm pack dry-run includes required
     ? execFileSync(process.env.ComSpec || 'cmd.exe', ['/c', 'npm', 'pack', '--dry-run', '--json'], { cwd: ROOT, encoding: 'utf8' })
     : execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: ROOT, encoding: 'utf8' });
   const [packInfo] = JSON.parse(packOut);
+  assert.equal(packInfo.name, 'oceangpt-dsh');
   const paths = new Set(packInfo.files.map(f => f.path));
   assert.ok(paths.has('src/index.js'));
   assert.ok(paths.has('client/dist/panel.js'));
   assert.ok(paths.has('cordis.patch.yml'));
   assert.ok(paths.has('pyproject.toml'));
+  for (const file of ['install.cmd', 'install.sh', 'scripts/install.mjs', 'scripts/setup.mjs', 'README_zh.md',
+    'NOTICE', 'python/oceandsh/plotting/land_50m.json', 'python/oceandsh/workflows/terms.json']) {
+    assert.ok(paths.has(file), file + ' must ship with the release');
+  }
+  for (const file of paths) assert.doesNotMatch(file, /(^|\/)(\.local|\.venv|node_modules|\.env|__pycache__)(\/|$)|\.(pem|key|sqlite3|nc|gguf|onnx)$/);
+});
+
+test('installer stops before setup if the DSH executable is missing', () => {
+  assert.throws(() => execFileSync(process.execPath, [join(ROOT, 'scripts/install.mjs')], {
+    cwd: ROOT, stdio: 'pipe', env: { ...process.env, DSH_BIN: join(ROOT, 'invalid dsh cli.exe') },
+  }), err => err.status === 1 && /DSH CLI unavailable/.test(String(err.stderr)) && !String(err.stdout).includes('Ready.'));
 });

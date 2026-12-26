@@ -115,6 +115,9 @@ def _resolve_color_limits(
 
 def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Render publication-grade spatial map, currents quiver field, vertical section, or time series."""
+    if params.get("kind") == "monthly_sst":
+        from .monthly import monthly_sst
+        return monthly_sst(params, cwd)
     apply_editorial_style()
     path = resolve_input_path(params["path"], cwd=cwd)
     kind = str(params.get("kind") or "map").strip().lower()

@@ -152,7 +152,7 @@ DATA_SOURCES: list[dict[str, Any]] = [
         "variables": ["elevation"],
         "cadence": "static",
         "resolution": "15 arc-second",
-        "notes": "Download regional NetCDF tiles from GEBCO portal and inspect directly in OceanDSH.",
+        "notes": "Download regional NetCDF tiles from GEBCO portal and inspect directly in OceanGPT.",
     },
 ]
 

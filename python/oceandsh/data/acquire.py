@@ -9,6 +9,7 @@ import time
 from datetime import date, timedelta
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import xarray as xr
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,7 @@ ERDDAP_DATASETS: dict[str, dict[str, Any]] = {
 def _fetch_bytes(url: str, timeout: int = 90, retries: int = 2, backoff_s: float = 1.5) -> bytes:
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
-        req = Request(url, headers={"User-Agent": "OceanGPT-DSH/0.2.0 (+https://github.com/oceandsh)"})
+        req = Request(url, headers={"User-Agent": "OceanGPT-DSH/0.3.0 (+https://github.com/Ylr9933/oceangpt-dsh)"})
         try:
             with urlopen(req, timeout=timeout) as resp:  # noqa: S310
                 return resp.read()
@@ -92,10 +93,10 @@ def _build_erddap_query(cfg: dict[str, Any], variable: str, d_start: date, d_end
 def _download_erddap_bytes(mirrors: list[str], query: str, timeout: int = 90) -> tuple[bytes, str]:
     encoded = quote(query, safe="[]():")
     last_exc: Exception | None = None
-    for idx, base in enumerate(mirrors):
+    for base in mirrors:
         url = f"{base}?{encoded}"
         try:
-            return _fetch_bytes(url, timeout=timeout, retries=2 if idx == 0 else 1), url
+            return _fetch_bytes(url, timeout=timeout, retries=0), url
         except (HTTPError, URLError, OSError, TimeoutError) as exc:
             last_exc = exc
     assert last_exc is not None
@@ -131,6 +132,40 @@ def _daily_oisst(directory, target, variable, start, end, bounds):
     return urls
 
 
+def _validate_days(ds, start, end):
+    expected = np.arange(np.datetime64(start), np.datetime64(end) + np.timedelta64(1, "D"))
+    if "time" not in ds.coords or not np.issubdtype(ds.time.dtype, np.datetime64):
+        raise ValueError("Missing daily time coordinate.")
+    if not np.array_equal(ds.time.values.astype("datetime64[D]"), expected):
+        raise ValueError(f"Incomplete or unordered daily coverage for {start}..{end}.")
+
+
+def _oisst_chunk(cache, stage, mirrors, query, variable, start, end):
+    """Reuse validated pieces for up to 24h after interruption, never publish partial files."""
+    def load(path):
+        with open_netcdf_dataset(path) as ds:
+            if variable not in ds or not ds[variable].size or "time" not in ds[variable].dims:
+                raise ValueError(f"Empty chunk {start}..{end} for {variable}.")
+            _validate_days(ds, start, end)
+            return ds.load()
+
+    if cache.is_file() and time.time() - cache.stat().st_mtime < 86400:
+        try:
+            piece = load(cache)
+            url = piece.attrs.pop("oceandsh_chunk_source")
+            return piece, url, True
+        except (OSError, ValueError, KeyError):
+            pass
+    payload, url = _download_erddap_bytes(mirrors, query, timeout=25)
+    stage.write_bytes(payload)
+    piece = load(stage)
+    piece.attrs["oceandsh_chunk_source"] = url
+    save_netcdf_dataset(piece, stage)
+    stage.replace(cache)
+    piece.attrs.pop("oceandsh_chunk_source")
+    return piece, url, False
+
+
 def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Download spatio-temporal subset of NOAA OISST v2.1 or ERSST v5 via ERDDAP."""
     dataset_id = str(params.get("dataset") or "noaa_oisst_v21").strip()
@@ -144,6 +179,10 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
     west, south, east, north = validate_bbox(params["bbox"])
     d_start, d_end = validate_date_range(params["start"], params["end"])
 
+    if dataset_id == "noaa_oisst_v21":
+        cells = (int((east-west)*4)+2) * (int((north-south)*4)+2) * ((d_end-d_start).days+1)
+        if cells > 64_000_000:
+            raise ValueError("OISST exceeds 64M cells. Select a smaller region or a shorter time period.")
     if cfg["lon_mode"] == "0_360":
         west_q = west % 360.0 if west < 0 else west
         east_q = east % 360.0 if east < 0 else east
@@ -159,6 +198,7 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
     data_dir = create_data_dir("noaa", cwd=cwd)
     key = hashlib.sha256(url.encode()).hexdigest()[:16]
     out_nc = data_dir / f"{dataset_id}_{variable}_{d_start}_{d_end}_{key}.nc"
+    caches = []
     provider = "NOAA CoastWatch ERDDAP"
     urls = [url]
     warnings = []
@@ -169,32 +209,36 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         try:
             if west_q >= east_q:
                 raise ValueError("Study area crosses the product longitude seam. Split into two requests.")
-            if dataset_id == "noaa_oisst_v21" and (d_end - d_start).days > 92:
+            if dataset_id == "noaa_oisst_v21" and (d_end - d_start).days >= 92:
                 chunks = split_date_chunks(d_start, d_end, max_days=90)
-                pieces: list[xr.Dataset] = []
-                chunk_urls: list[str] = []
+                pieces, chunk_urls, caches = [], [], []
+                reused = 0
                 for idx, (c_start, c_end) in enumerate(chunks):
                     c_query = _build_erddap_query(cfg, variable, c_start, c_end, south, north, west_q, east_q)
-                    payload, used_url = _download_erddap_bytes(mirrors, c_query, timeout=90)
+                    cache = data_dir / f".oisst-{key}-{idx}.part"
+                    try:
+                        piece, used_url, hit = _oisst_chunk(cache, tmp_dir / "chunk.nc", mirrors,
+                                                          c_query, variable, c_start, c_end)
+                    except (OSError, ValueError) as exc:
+                        raise RuntimeError(
+                            f"NOAA OISST {idx}/{len(chunks)} chunks complete. Failed {c_start}..{c_end} ({exc}). "
+                            "Retry the same request within 24h to resume, or try <=7 days for NCEI fallback."
+                        ) from exc
+                    pieces.append(piece)
                     chunk_urls.append(used_url)
-                    c_path = tmp_dir / f"chunk_{idx:02d}.nc"
-                    c_path.write_bytes(payload)
-                    with open_netcdf_dataset(c_path) as c_ds:
-                        if variable not in c_ds or not c_ds[variable].size:
-                            raise ValueError(f"Empty chunk {c_start}..{c_end} for {variable}.")
-                        pieces.append(c_ds.load())
-                merged = xr.concat(pieces, dim="time", combine_attrs="drop_conflicts")
-                if "time" in merged.coords:
-                    _, unique_idx = merged["time"].to_index().factorize()
-                    if len(set(unique_idx)) < merged.sizes["time"]:
-                        merged = merged.isel(time=~merged["time"].to_index().duplicated(keep="first"))
-                    merged = merged.sortby("time")
+                    caches.append(cache)
+                    reused += int(hit)
+                merged = xr.concat(pieces, dim="time", join="exact", combine_attrs="drop_conflicts")
+                _validate_days(merged, d_start, d_end)
+                merged.attrs.update(time_coverage_start=str(merged.time.values[0]), time_coverage_end=str(merged.time.values[-1]))
                 save_netcdf_dataset(merged, staged)
+                if reused:
+                    warnings.append(f"Resumed from {reused} validated local chunks.")
                 urls = chunk_urls
                 dims = dict(merged.sizes)
                 warnings.append(f"Downloaded in {len(chunks)} quarterly chunks to avoid ERDDAP request timeouts.")
             else:
-                payload, used_url = _download_erddap_bytes(mirrors, query, timeout=90)
+                payload, used_url = _download_erddap_bytes(mirrors, query, timeout=12 if (d_end-d_start).days < 7 else 40)
                 urls = [used_url]
                 staged.write_bytes(payload)
                 with open_netcdf_dataset(staged) as ds:
@@ -213,6 +257,11 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         if out_nc.exists():
             out_nc = out_nc.with_stem(f"{out_nc.stem}_{run_dir.name}")
         staged.replace(out_nc)
+        for cache in caches:
+            try:
+                cache.unlink(missing_ok=True)
+            except OSError:
+                warnings.append("Unable to remove temporary OISST chunk.")
 
     summary = {
         "dataset": cfg["title"],

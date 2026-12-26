@@ -38,6 +38,10 @@ export function ActivityLog({ state }: { state: StudioState }) {
               <span className={'ocean-pill ' + (row.status === 'error' ? 'ocean-pill-danger' : 'ocean-pill-ok')}>{status(row.status)}</span>
               {run && <>
                 <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => { openRun(run); setExpanded(false); }}>{t('live.open')}</button>
+                <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => {
+                  patchStudio({agentRunId:run.runId}, {syncToHost:false});
+                  setExpanded(false);
+                }}>{t('agent.discuss')}</button>
                 <button type="button" aria-pressed={!!pinned} className={'ocean-btn ocean-btn-sm' + (pinned ? ' ocean-btn-primary' : '')} onClick={() => void togglePinRun(run.runId)}>
                   <Pin size={11}/>{t(pinned ? 'figure.pinned' : 'figure.pin')}
                 </button>

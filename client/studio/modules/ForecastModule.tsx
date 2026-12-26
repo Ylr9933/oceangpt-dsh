@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KeyRound, MessageSquare, Play, Sparkles } from 'lucide-react';
+import { KeyRound, Play, Sparkles } from 'lucide-react';
+import { handoff } from '../../api/agent';
 import { sendToAgent } from '../../api/client';
+import { FalconForecast } from '../../components/FalconForecast';
+import { RemoteForecast } from '../../components/RemoteForecast';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { NauticalCompassIcon } from '../../components/Icons';
@@ -11,10 +14,6 @@ import { formatUnits } from '../../utils/formatters';
 
 export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
-  const [selectedModels, setSelectedModels] = useState<string[]>(['wenhai', 'xihe', 'hycom']);
-  const [leadDays, setLeadDays] = useState<3 | 7 | 10 | 30>(7);
-  const [fcstVars, setFcstVars] = useState<string[]>(['sst', 'uv']);
-  const [runMode, setRunMode] = useState<'product' | 'cloud' | 'cluster'>('product');
   const [obs, setObs] = useState('');
   const [models, setModels] = useState<string[]>([]);
   const [days, setDays] = useState(7);
@@ -40,7 +39,16 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     if (Number.isNaN(d)) return '';
     return new Date(d + days * 86400 * 1000).toISOString().slice(0, 10);
   }, [gridInitDate, days]);
-  const baseline = state.lastResults.forecast;
+  const latest = state.lastResults.forecast;
+  const baseline = latest?.summary?.model === 'persistence' && latest?.artifacts?.dataset_nc ? latest : null;
+  const bt = latest?.summary?.mode === 'backtest' ? latest : null;
+  const btChanged = bt && (bt._path !== grid?.path || bt.summary.variable !== field || bt.summary.lead_days !== days);
+  useEffect(() => {
+    if (!bt) return;
+    setInitialPath(bt._path);
+    setBaselineVar(bt.summary.variable);
+    setDays(bt.summary.lead_days);
+  }, [bt?.manifest?.run_id]);
 
   const validHindcasts = useMemo(
     () => filterDatasetsForScope(state.datasets, 'forecast_eval').all,
@@ -51,6 +59,11 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     [validHindcasts, state.scopedPaths.forecast],
   );
 
+  useEffect(() => {
+    if (state.activeTab === 'forecast') patchStudio({ forecastSelection: {
+      grid: grid?.path || '', variable: field, lead_days: days, observation: obs, models,
+    } });
+  }, [grid?.path, field, days, obs, models, state.activeTab]);
   const evalRes = state.lastResults.evaluate?._path === hindcastDs?.path ? state.lastResults.evaluate : null;
   const evalRows = evalRes?.summary?.models ? Object.entries(evalRes.summary.models) as [string, any][] : [];
   const scoresChanged = evalRes && (obs !== evalRes.summary.obs_var || models.length !== evalRows.length
@@ -62,14 +75,6 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     setObs(first);
     setModels(evalRes ? Object.keys(evalRes.summary.models) : candidates.filter(n => n !== first && /model|wenhai|xihe|hycom|glo12/i.test(n)));
   }, [hindcastDs?.path, evalRes]);
-
-  function toggleItem(list: string[], setter: (v: string[]) => void, id: string) {
-    if (list.includes(id)) {
-      if (list.length > 1) setter(list.filter(x => x !== id));
-    } else {
-      setter([...list, id]);
-    }
-  }
 
   async function loadReferenceHindcast() {
     const sampleRes = await executeStudioAction('sample');
@@ -94,22 +99,56 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     if (r) patchStudio({activeVariable: field, activeTimeIndex: 0, activeDepthIndex: 0, plotKind: 'map'});
   }
 
-  async function dispatchRemoteForecast() {
-    const modeLabel = t(runMode === 'product' ? 'v5.fcst.modeProduct' : runMode === 'cloud' ? 'v5.fcst.modeCloud' : 'v5.fcst.modeCluster', undefined, locale);
-    const prompt = t('v5.fcst.promptForecast', {
-      bbox: state.bbox.join(', '),
-      models: selectedModels.join(', '),
-      lead: leadDays,
-      vars: fcstVars.join(', '),
-      mode: modeLabel,
-      file: hindcastDs?.path || t('live.unknown'),
-    }, locale);
-    const res = await sendToAgent(ctx, state.sessionId, prompt + '\n' + t('live.request'), { autoSend: true });
-    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
-  }
+  const remoteCard = (
+      <div className="oc-card">
+        <div className="oc-card-h">
+          <strong>{t('live.remote')}</strong>
+          <span className={`ocean-pill ${state.statusInfo?.oceangpt?.forecastBackendReady ? 'ocean-pill-ok' : state.statusInfo?.oceangpt?.configured ? 'ocean-pill-accent' : 'ocean-pill-sun'}`}>
+            {t(
+              state.statusInfo?.oceangpt?.forecastBackendReady
+                ? 'ogpt.fcstLive'
+                : state.statusInfo?.oceangpt?.configured
+                  ? 'ogpt.fcstKeyPending'
+                  : 'ogpt.modeByok',
+              undefined,
+              locale,
+            )}
+          </span>
+        </div>
+        <div className="oc-card-b">
+          {state.statusInfo?.oceangpt?.forecastBackendReady && <RemoteForecast key={JSON.stringify([state.sessionId, state.cwd, state.statusInfo.oceangpt.verifiedUntil])} state={state} />}
+          {!state.statusInfo?.oceangpt?.forecastBackendReady && (
+            <div className="ocean-warning-box" style={{ fontSize: 11.5 }}>
+              {t('ogpt.forecastPendingNote', undefined, locale)}
+            </div>
+          )}
+          <div className="ocean-row">
+            <button type="button" className="ocean-btn" onClick={() => {
+              patchStudio({ selectedBasinId: 'zhoushan', bbox: [121, 29, 125, 32], activeTab: 'data' });
+            }}>{t('atlas.zhoushan')}</button>
+            <button
+              type="button"
+              className="ocean-btn ocean-btn-sm"
+              onClick={() => {
+                patchStudio({ selectedBasinId: 'zhoushan', bbox: [121, 29, 125, 32] });
+                void sendToAgent(ctx, state.sessionId, t('dock.ex3.prompt', undefined, locale), { autoSend: true })
+                  .then(res => showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale))));
+              }}
+            >
+              <Sparkles size={11} /> {t('ogpt.tryZhoushanBtn', undefined, locale)}
+            </button>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => openKeyModal()}>
+              <KeyRound size={11} /> {t('ogpt.configKeyBtn', undefined, locale)}
+            </button>
+          </div>
+        </div>
+      </div>
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <FalconForecast key={state.sessionId + state.cwd} state={state} ctx={ctx} />
+      {state.statusInfo?.oceangpt?.forecastBackendReady && remoteCard}
       {scoresChanged && <div className="ocean-warning-box">{t('live.changed')}</div>}
       {evalRes?.artifact_urls?.figure_png && !scoresChanged && (
         <FigureStage
@@ -119,7 +158,10 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           runId={evalRes.manifest?.run_id}
           pinned={Boolean(evalRes.manifest?.run_id && state.pinnedRunIds.includes(evalRes.manifest.run_id))}
           onPin={evalRes.manifest?.run_id ? () => void togglePinRun(evalRes.manifest.run_id) : undefined}
-          onDiscuss={() => void sendToAgent(ctx, state.sessionId, t('prompt.skillCompare', { file: hindcastDs?.path || t('live.unknown'), best: evalRes.summary?.best_rmse_model || 'model_wenhai' }, locale), { autoSend: true })}
+          onDiscuss={() => void handoff(ctx, state, 'forecast', t('prompt.skillCompare', {
+            file: hindcastDs?.path || t('live.unknown'), best: evalRes.summary?.best_rmse_model || t('live.unknown'),
+          }, locale), [evalRes.manifest?.run_id]).then(res => showToast(res.sent ? t('toast.askedAgent') :
+            res.ok ? t('toast.stagedPrompt') : res.error || t('toast.noSession')))}
         />
       )}
 
@@ -216,7 +258,31 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
             )}
             <div className="oc-chip-group">
               {[1, 3, 7, 10, 30].map(n => <button className={'oc-chip' + (days === n ? ' is-on tone-sun' : '')} key={n} onClick={() => setDays(n)}>{t('v5.fcst.leadDays', {n})}</button>)}
+              <button className="ocean-btn" disabled={!!state.busyAction || grid?.runAction === 'forecast'}
+                onClick={() => void executeStudioAction('forecast', {mode:'backtest', path:grid?.path, variable:field, lead_days:days})}>
+                {t('bt.run')}
+              </button>
               <button className="ocean-btn ocean-btn-primary" disabled={!!state.busyAction} onClick={() => void runBaseline()}>{t('fmt.tool.ocean_forecast')}</button>
+            </div>
+          </>}
+          {btChanged && <div className="ocean-warning-box">{t('live.changed')}</div>}
+          {bt && !btChanged && <>
+            <div className="ocean-row">
+              <strong>{t('bt.result')} · {formatUnits(bt.summary.units)}</strong>
+              <a className="ocean-btn ocean-btn-sm" href={bt.artifact_urls.backtest_csv} download>CSV</a>
+              <button className="ocean-btn ocean-btn-sm" onClick={() => void togglePinRun(bt.manifest.run_id)}>
+                {t(state.pinnedRunIds.includes(bt.manifest.run_id) ? 'live.pinned' : 'bt.pin')}
+              </button>
+            </div>
+            <div className="ocean-muted">{bt.summary.start.slice(0,10)} → {bt.summary.end.slice(0,10)} · {t('bt.method')}</div>
+            {bt.summary.by_lead.length < days && <div className="ocean-warning-box">{t('bt.gaps')}</div>}
+            <div className="ocean-table-wrap">
+              <table className="ocean-table"><thead><tr>
+                <th>{t('bt.lead')}</th><th>{t('bt.starts')}</th><th>N</th><th>Bias</th><th>MAE</th><th>RMSE</th>
+              </tr></thead><tbody>{bt.summary.by_lead.map((row:any) => <tr key={row.lead_days}>
+                <td>+{row.lead_days}d</td><td>{row.starts}</td><td>{row.n_paired}</td>
+                <td>{row.bias}</td><td>{row.mae}</td><td>{row.rmse}</td>
+              </tr>)}</tbody></table>
             </div>
           </>}
           {baseline?.artifacts?.dataset_nc && <div className="ocean-row">
@@ -230,102 +296,7 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           </div>}
         </div>
       </div>
-      <div className="oc-card">
-        <div className="oc-card-h">
-          <strong>{t('live.remote')}</strong>
-          <span className={`ocean-pill ${state.statusInfo?.oceangpt?.forecastBackendReady ? 'ocean-pill-ok' : state.statusInfo?.oceangpt?.configured ? 'ocean-pill-accent' : 'ocean-pill-sun'}`}>
-            {t(
-              state.statusInfo?.oceangpt?.forecastBackendReady
-                ? 'ogpt.fcstLive'
-                : state.statusInfo?.oceangpt?.configured
-                  ? 'ogpt.fcstKeyPending'
-                  : 'ogpt.modeByok',
-              undefined,
-              locale,
-            )}
-          </span>
-        </div>
-        <div className="oc-card-b">
-          {!state.statusInfo?.oceangpt?.forecastBackendReady && (
-            <div className="ocean-warning-box" style={{ fontSize: 11.5 }}>
-              {t('ogpt.forecastPendingNote', undefined, locale)}
-            </div>
-          )}
-          <div>
-            <div className="oc-chip-label">{t('v5.fcst.modelsLabel', undefined, locale)}</div>
-            <div className="oc-tile-grid cols-3">
-              <button type="button" className={`oc-mode-tile ${selectedModels.includes('wenhai') ? 'is-on' : ''}`} onClick={() => toggleItem(selectedModels, setSelectedModels, 'wenhai')}>
-                <div className="oc-mode-tile-top"><span>{t('v5.fcst.modelWenhai', undefined, locale)}</span></div>
-                <span className="oc-mode-tile-sub">{t('v5.fcst.modelWenhaiMeta', undefined, locale)}</span>
-              </button>
-              <button type="button" className={`oc-mode-tile tone-sun ${selectedModels.includes('xihe') ? 'is-on' : ''}`} onClick={() => toggleItem(selectedModels, setSelectedModels, 'xihe')}>
-                <div className="oc-mode-tile-top"><span>{t('v5.fcst.modelXihe', undefined, locale)}</span></div>
-                <span className="oc-mode-tile-sub">{t('v5.fcst.modelXiheMeta', undefined, locale)}</span>
-              </button>
-              <button type="button" className={`oc-mode-tile tone-lilac ${selectedModels.includes('hycom') ? 'is-on' : ''}`} onClick={() => toggleItem(selectedModels, setSelectedModels, 'hycom')}>
-                <div className="oc-mode-tile-top"><span>{t('v5.fcst.modelHycom', undefined, locale)}</span></div>
-                <span className="oc-mode-tile-sub">{t('v5.fcst.modelHycomMeta', undefined, locale)}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="oc-chip-group">
-            <span className="ocean-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 2 }}>{t('v5.fcst.leadLabel', undefined, locale)}</span>
-            {([3, 7, 10, 30] as const).map(d => (
-              <button key={d} type="button" className={`oc-chip ${leadDays === d ? 'is-on tone-sun' : ''}`} onClick={() => setLeadDays(d)}>
-                {t('v5.fcst.leadDays', { n: d }, locale)}
-              </button>
-            ))}
-            {(
-              [
-                ['sst', t('v5.fcst.varSst', undefined, locale)],
-                ['uv', t('v5.fcst.varUv', undefined, locale)],
-                ['ssh', t('v5.fcst.varSsh', undefined, locale)],
-                ['3d', t('v5.fcst.var3d', undefined, locale)],
-              ] as const
-            ).map(([vid, vlbl]) => (
-              <button key={vid} type="button" className={`oc-chip ${fcstVars.includes(vid) ? 'is-on' : ''}`} onClick={() => toggleItem(fcstVars, setFcstVars, vid)}>
-                {vlbl}
-              </button>
-            ))}
-          </div>
-
-          <div className="oc-chip-group">
-            <span className="ocean-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 2 }}>{t('v5.fcst.modeLabel', undefined, locale)}</span>
-            {(
-              [
-                ['product', t('v5.fcst.modeProduct', undefined, locale)],
-                ['cloud', t('v5.fcst.modeCloud', undefined, locale)],
-                ['cluster', t('v5.fcst.modeCluster', undefined, locale)],
-              ] as const
-            ).map(([mid, mlbl]) => (
-              <button key={mid} type="button" className={`oc-chip ${runMode === mid ? 'is-on tone-mint' : ''}`} onClick={() => setRunMode(mid)}>
-                {mlbl}
-              </button>
-            ))}
-          </div>
-
-          <div className="ocean-row">
-            <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void dispatchRemoteForecast()}>
-              <MessageSquare size={12} /> {t('v5.fcst.ctaRemote')}
-            </button>
-            <button
-              type="button"
-              className="ocean-btn ocean-btn-sm"
-              onClick={() => {
-                patchStudio({ selectedBasinId: 'zhoushan', bbox: [121, 29, 125, 32] });
-                void sendToAgent(ctx, state.sessionId, t('dock.ex3.prompt', undefined, locale), { autoSend: true })
-                  .then(res => showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale))));
-              }}
-            >
-              <Sparkles size={11} /> {t('ogpt.tryZhoushanBtn', undefined, locale)}
-            </button>
-            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => openKeyModal()}>
-              <KeyRound size={11} /> {t('ogpt.configKeyBtn', undefined, locale)}
-            </button>
-          </div>
-        </div>
-      </div>
+      {!state.statusInfo?.oceangpt?.forecastBackendReady && remoteCard}
     </div>
   );
 }

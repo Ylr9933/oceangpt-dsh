@@ -25,7 +25,7 @@ export async function oceanApi<T = any>(
   });
   const payload = (await res.json()) as ApiEnvelope<T>;
   if (!res.ok || !payload.ok || payload.data === null) {
-    throw new Error(payload.error?.message || `OceanDSH request failed (${res.status})`);
+    throw new Error(payload.error?.message || `OceanGPT request failed (${res.status})`);
   }
   return payload.data;
 }
@@ -41,39 +41,54 @@ export async function sendToAgent(
   options: { autoSend?: boolean; inputActions?: { setDraft?: (text: string) => void; getDraft?: () => string } } = {},
 ): Promise<{ ok: boolean; sent?: boolean; error?: string }> {
   const autoSend = options.autoSend ?? true;
-  if (ctx?.flushContext && sessionId === currentSession) await ctx.flushContext();
-  if (autoSend && currentSession && sessionId && currentSession !== sessionId && ctx?.flushContext) {
-    return { ok: false, error: t('toast.needSessionChat') };
-  }
-
-  if (autoSend && typeof ctx?.conversation?.send === 'function') {
-    try {
-      await ctx.conversation.send(prompt);
-      if (sessionId) ctx.uiWorkspace?.openSession?.(sessionId);
-      return { ok: true, sent: true };
-    } catch {
-      // Fallback gracefully to composer draft replacement
+  const key = sessionId || '';
+  if (!prompt.trim()) return { ok:false, error:t('toast.needSessionChat') };
+  if (ctx?.flushContext && key === currentSession) await ctx.flushContext();
+  if (ctx?.flushContext && currentSession !== key) return { ok:false, error:t('toast.needSessionChat') };
+  // The visible DSH input is already bound to the session, including a newly opened blank chat.
+  // Use the revision guard. Never submit pre-existing text, chips or attachments along with the task.
+  const mounted = ctx?.composers?.get(key);
+  if (mounted?.actions?.insertText && mounted.actions.captureInsertion) {
+    if (mounted.draft || mounted.attachments || mounted.phase !== 'plain') {
+      return {ok:false, error:t('toast.draftExists')};
     }
+    const actions = mounted.actions;
+    if (!actions.insertText(prompt, actions.captureInsertion())) return {ok:false,error:t('toast.draftExists')};
+    if (autoSend && actions.submit) {
+      actions.submit();
+      return {ok:true,sent:true};
+    }
+    actions.persistDraft?.();
+    return {ok:true,sent:false};
   }
+  if (autoSend && !sessionId) return { ok:false, error:t('toast.needSessionChat') };
 
-  if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input) {
-    const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
+  if (sessionId && ctx?.sessions?.retain) {
+    let retained;
     try {
-      if (ctx.conversation.input.requestDraftInitialization) {
-        const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
-          prompt,
-          whenDraftExists: 'append',
-        });
-        if (result !== 'applied') {
-          return { ok: false, error: t('toast.draftExists') };
+      retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
+      const scope = ctx.sessions.scope?.(sessionId) || retained.binding?.ctx;
+      // The root conversation service has no session identity and cannot submit a prompt.
+      const conversation = scope?.conversation || scope?.get?.('conversation');
+      if (autoSend && typeof conversation?.send === 'function') {
+        try {
+          await conversation.send(prompt);
+          return { ok: true, sent: true };
+        } catch {
+          // Do not retry a failed submission. Preserve it as an editable draft.
         }
-        ctx.uiWorkspace?.openSession?.(sessionId);
+      }
+      const input = conversation?.input || ctx.conversation?.input;
+      if (input?.requestDraftInitialization) {
+        const result = input.requestDraftInitialization(retained.binding, { prompt, whenDraftExists: 'append' });
+        if (result !== 'applied') return { ok: false, error: t('toast.draftExists') };
+        if (!currentSession || sessionId === currentSession) ctx.uiWorkspace?.openSession?.(sessionId);
         return { ok: true, sent: false };
       }
     } catch {
       return { ok: false, error: t('toast.needSessionChat') };
     } finally {
-      retained.release();
+      retained?.release();
     }
   }
 

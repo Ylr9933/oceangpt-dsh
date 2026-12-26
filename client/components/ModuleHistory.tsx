@@ -27,6 +27,7 @@ function sourceTag(source: string | undefined, locale: any): string {
 
 function plotKindLabelKey(kind?: string): MessageKey {
   switch (kind) {
+    case 'monthly_sst': return 'fmt.plotKind.monthly_sst';
     case 'currents': return 'fmt.plotKind.currents';
     case 'section': return 'fmt.plotKind.section';
     case 'timeseries': return 'fmt.plotKind.timeseries';

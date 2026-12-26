@@ -185,23 +185,30 @@ def _inspect_csv(path: Path) -> dict[str, Any]:
     }
 
 
-_SKIP_SCAN_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", "dist", "build"}
+_SKIP_SCAN_DIRS = {".local", ".venv", "venv", "node_modules", ".git", "__pycache__", "dist", "build"}
 _NC_EXTS = {".nc", ".nc4", ".cdf", ".h5", ".hdf5"}
 
 
-def _inspect_directory(dir_path: Path, cwd: str | Path | None = None) -> dict[str, Any]:
-    """Discover and summarize all NetCDF/HDF5 datasets in a directory for batch workflows."""
-    discovered: list[Path] = []
-    for p in sorted(dir_path.rglob("*")):
-        if len(discovered) >= 60:
-            break
-        if not p.is_file() or p.suffix.lower() not in _NC_EXTS:
-            continue
-        if any(part in _SKIP_SCAN_DIRS or part.startswith(".partial-") for part in p.parts):
-            continue
-        discovered.append(p.resolve())
+def discover_netcdf(root: Path):
+    """Prune dependencies and in-progress downloads before traversing them."""
+    import os
 
-    hdr_res = scan_dataset_headers({"paths": [str(p) for p in discovered]}, cwd=cwd) if discovered else {"headers": {}}
+    for directory, folders, files in os.walk(root):
+        folders[:] = sorted(f for f in folders if f not in _SKIP_SCAN_DIRS and not f.startswith(".partial-"))
+        for name in sorted(files):
+            path = Path(directory) / name
+            if path.suffix.lower() in _NC_EXTS and not path.is_symlink():
+                yield path.resolve()
+
+
+def _inspect_directory(dir_path: Path, cwd: str | Path | None = None) -> dict[str, Any]:
+    """Inventory files in bounded batches, reporting truncation explicitly."""
+    paths = list(discover_netcdf(dir_path))
+    discovered = paths[:500]
+    hdr_res = {"headers": {}}
+    for i in range(0, len(discovered), 90):
+        batch = scan_dataset_headers({"paths": [str(p) for p in discovered[i:i+90]]}, cwd=cwd)
+        hdr_res["headers"].update(batch["headers"])
     hdrs = hdr_res.get("headers") or {}
     files_meta: list[dict[str, Any]] = []
     for p in discovered:
@@ -219,6 +226,7 @@ def _inspect_directory(dir_path: Path, cwd: str | Path | None = None) -> dict[st
             "role": h.get("role") or "other",
             "dimensions": h.get("dimensions") or {},
             "variables": [v.get("name") for v in (h.get("variables") or []) if isinstance(v, dict) and v.get("name")],
+            "time_coverage": h.get("time_coverage"),
             "has_time": bool(h.get("has_time")),
             "has_latlon": bool(h.get("has_latlon")),
             "has_depth": bool(h.get("has_depth")),
@@ -230,15 +238,20 @@ def _inspect_directory(dir_path: Path, cwd: str | Path | None = None) -> dict[st
         "mode": "directory",
         "directory": str(dir_path),
         "count": len(files_meta),
+        "total_found": len(paths),
+        "truncated": len(paths) > len(discovered),
         "files": files_meta,
     }
-    manifest = write_manifest(run_dir, "inspect", {"path": str(dir_path)}, summary=summary)
+    warnings = [] if files_meta else [f"No NetCDF files found in {dir_path}."]
+    if summary["truncated"]:
+        warnings.append(f"Showing 500 of {len(paths)} files. Inspect a subdirectory to narrow the search.")
+    manifest = write_manifest(run_dir, "inspect", {"path": str(dir_path)}, summary=summary, warnings=warnings)
     return {
         "action": "inspect",
         "status": "ok",
         "summary": summary,
         "metadata": {"format": "directory", "directory": str(dir_path), "files": files_meta},
-        "warnings": [] if files_meta else [f"No NetCDF files found in {dir_path}."],
+        "warnings": warnings,
         "manifest": manifest,
     }
 
@@ -346,7 +359,7 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
 
             coord_values: dict[str, list[Any]] = {}
             if time_name and time_name in ds.coords:
-                coord_values["time"] = [str(v)[:16] for v in np.asarray(ds[time_name].values).flat[:120]]
+                coord_values["time"] = [str(v)[:16] for v in np.asarray(ds[time_name].values).flat[:4096]]
             v_coord = vertical.get("name")
             if v_coord and v_coord in ds.coords:
                 v_arr = np.asarray(ds[v_coord].values, dtype=float).ravel()
@@ -451,7 +464,7 @@ def _classify_header(ds: xr.Dataset, path: Path) -> dict[str, Any]:
         not is_derived_qc
         and (stem_low.startswith("subset_") or "oceandsh_subset_source" in ds.attrs)
     )
-    is_derived = is_derived_qc or is_derived_subset
+    is_derived = is_derived_qc or is_derived_subset or stem_low.startswith(("monthly_g", "persistence_"))
     flag_only = bool(len(var_names) > 0 and len(non_flag_vars) == 0)
 
     has_currents = bool(low_vars & {"u", "uo", "u_vel", "ugos"}) and bool(low_vars & {"v", "vo", "v_vel", "vgos"})
@@ -545,6 +558,10 @@ def _classify_header(ds: xr.Dataset, path: Path) -> dict[str, Any]:
         "dimensions": {str(k): int(v) for k, v in ds.sizes.items()},
         "variables": vars_meta[:24],
         "variable_count": len(vars_meta),
+        "time_coverage": ({"start": str(ds[time_name].values.flat[0])[:19],
+                           "end": str(ds[time_name].values.flat[-1])[:19],
+                           "steps": int(ds[time_name].size)}
+                          if time_name and ds[time_name].ndim == 1 and ds[time_name].size else None),
         "has_time": has_time,
         "has_depth": has_depth,
         "has_currents": has_currents,

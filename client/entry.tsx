@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from 'react';
 import { ComposerQuickDock } from './chat/ComposerQuickDock';
 import { HeaderToggle } from './chat/HeaderToggle';
 import { HeroStarter } from './chat/HeroStarter';
@@ -5,9 +6,29 @@ import { OceanToolCard } from './chat/OceanToolCard';
 import { SessionOceanSection } from './chat/SessionOceanSection';
 import { DolphinIcon } from './components/Icons';
 import { getLocale, t, useLocale } from './i18n';
-import { disconnectStudio, flushContext } from './state/studioStore';
+import { disconnectStudio, flushContext, patchStudio } from './state/studioStore';
 import { OceanStudio } from './studio/OceanStudio';
 import oceanCss from 'oceandsh:styles';
+
+class StudioBoundary extends Component<{ children: ReactNode }, { error: string }> {
+  state = { error: '' };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error: error?.message || String(error) };
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <div className="ocean-studio"><div className="ocean-error-box" role="alert">
+      <strong>{t('studio.loadError')}</strong>
+      <p style={{overflowWrap:'anywhere'}}>{this.state.error}</p>
+      <button type="button" className="ocean-btn" onClick={() => {
+        patchStudio({ activeTab: 'data', featuredRunId: '', error: null });
+        this.setState({ error: '' });
+      }}>{t('explore.openDataTab')}</button>
+    </div></div>;
+  }
+}
 
 const OCEAN_TOOLS = [
   'ocean_health',
@@ -30,6 +51,8 @@ const OCEAN_TOOLS = [
   'ocean_run_code',
   'ocean_reproduce',
   'ocean_report',
+  'ocean_study',
+  'ocean_research',
   'ocean_graph',
   'ocean_studio_focus',
 ];
@@ -55,7 +78,7 @@ export const isPlugin = true;
 
 export function apply(ctx: any) {
   const services: Record<string, any> = {
-    slots: ctx.slots, flushContext,
+    slots: ctx.slots, flushContext, composers:new Map(),
   };
 
   ctx.effect(() => disconnectStudio);
@@ -105,7 +128,7 @@ export function apply(ctx: any) {
 
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register(
       { name: 'sidebar.right.pane.tab', key: STUDIO_TAB_ID },
-      (props: any) => <OceanStudio ctx={services} {...props} />,
+      (props: any) => <StudioBoundary><OceanStudio ctx={services} {...props} /></StudioBoundary>,
     )));
 
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register(
@@ -125,7 +148,7 @@ export function apply(ctx: any) {
   ));
 
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
-    { name: 'conversation.input.left', id: 'oceandsh-quick-dock', order: 760, label: 'OceanDSH' },
+    { name: 'conversation.input.left', id: 'oceandsh-quick-dock', order: 760, label: 'OceanGPT' },
     (props: any) => <ComposerQuickDock ctx={services} {...props} />,
   ));
 

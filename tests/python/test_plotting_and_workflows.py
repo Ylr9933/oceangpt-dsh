@@ -48,8 +48,10 @@ def test_all_publication_figures(tmp_path: Path):
     assert dir_inv["summary"]["count"] >= 4
     monthly_code = dispatch_action("code", {"task": "monthly_sst", "variable": "sst"}, cwd=tmp_path)
     assert monthly_code["code"]["audit"]["syntax_valid"] is True
-    assert "open_netcdf_dataset" in monthly_code["code"]["python"]
-    assert "groupby" in monthly_code["code"]["python"]
+    assert any(f["time_coverage"] for f in dir_inv["summary"]["files"])
+    monthly_run = dispatch_action("run_code", {"code": monthly_code["code"]["python"], "task": "monthly_sst"}, cwd=tmp_path)
+    assert monthly_run["summary"]["passed"], monthly_run["execution"]
+    assert any(tmp_path.rglob("monthly_G1.nc"))
 
     # 2. Current vectors over zero-centered diverging SSH
     c_fig = dispatch_action("plot", {"path": files["spatial_field"], "kind": "currents", "u_var": "u", "v_var": "v", "bg_var": "ssh"}, cwd=tmp_path)

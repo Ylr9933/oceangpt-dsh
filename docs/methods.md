@@ -1,6 +1,6 @@
 # Scientific Methods & Operating Limits
 
-OceanDSH prioritizes scientific transparency over silent heuristics. Key standards and boundaries are documented below.
+OceanGPT prioritizes scientific transparency over silent heuristics. Key standards and boundaries are documented below.
 
 ## 1. CF-1.10 NetCDF Semantics (`data/inspect.py`)
 - Coordinate discovery uses CF attributes and common coordinate names. Check the reported units, calendar and axis names before analysis.
@@ -19,7 +19,7 @@ OceanDSH prioritizes scientific transparency over silent heuristics. Key standar
 
 ## 4. Ocean Extremes (`science/extremes.py`)
 - **Marine Heatwaves / Cold Spells**: Implements Hobday et al. (2016, 2018) day-of-year seasonal climatology (11-day centered window, 31-day circular smooth), 90th/10th percentile threshold, minimum 5-day duration, 2-day gap merging, and Category I–IV classification.
-- **Baseline Integrity**: When a dataset spans fewer than 30 years, OceanDSH emits a mandatory warning so short-baseline threshold exceedances are never misrepresented as full 30-year Hobday climatologies.
+- **Baseline Integrity**: When a dataset spans fewer than 30 years, OceanGPT emits a mandatory warning so short-baseline threshold exceedances are never misrepresented as full 30-year Hobday climatologies.
 - **Hypoxia**: Supports dissolved oxygen screening (`< 2.0 mg/L` hypoxic, `< 0.5 mg/L` severe, `< 0.1 mg/L` anoxic) when units are verified.
 
 Daily event detection rejects gaps and duplicate times. February 29 uses the mean of the surrounding seasonal values. The duration filter precedes gap merging. Convert dissolved oxygen concentrations to mg/L before hypoxia screening.
@@ -35,4 +35,4 @@ The persistence baseline in `science/forecast.py` repeats one observed time slic
 ## 6. Reproducibility & Operating Limits
 - Each persisted scientific run records an isolated `manifest.json` with parameters, software versions, and input/output SHA-256 digests.
 - Direct HTTP downloaders cover NOAA OISST v2.1 (including an NCEI fallback for requests of up to seven days), NOAA ERSST v5, ERDDAP search, and Argo GDAC profiles. Copernicus Marine (CMEMS) and GEBCO require external credentials or manual portal downloads.
-- Generated MATLAB scripts are template-checked statically; OceanDSH does not bundle a MATLAB runtime.
+- Generated MATLAB scripts are template-checked statically; OceanGPT does not bundle a MATLAB runtime.

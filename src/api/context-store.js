@@ -15,6 +15,7 @@ export function createContextStore(initialCwd = '') {
     nasaSstEnabled: false,
     nasaSstDate: '2024-05-01',
     activeTab: 'data',
+    displayedPlot: null, dataSelection: null, forecastSelection: null, dataMapPath: '',
     plotKind: 'map',
     followAgent: true,
     activeSubLab: 'schema',
@@ -34,6 +35,7 @@ export function createContextStore(initialCwd = '') {
     argoStation: null,
     discoveredFloats: [],
     workspaceFiles: [],
+    focusRunId: '',
     featuredRunId: '',
     featuredFigureUrl: '',
     featuredPdfUrl: '',
@@ -70,6 +72,17 @@ export function createContextStore(initialCwd = '') {
       }
     }
     if (Object.keys(clean).length === 0) return get();
+    if (Object.hasOwn(clean, 'bbox') && (!Array.isArray(clean.bbox) || clean.bbox.length !== 4 ||
+      !clean.bbox.every(Number.isFinite) || clean.bbox[0] >= clean.bbox[2] ||
+      clean.bbox[1] >= clean.bbox[3] || clean.bbox[0] < -180 || clean.bbox[2] > 360 ||
+      clean.bbox[1] < -90 || clean.bbox[3] > 90)) throw new Error('Invalid study bounds.');
+    if (clean.cwd && context.cwd && clean.cwd !== context.cwd) {
+      context = { ...context, activePath: '', inspectMeta: null, datasetBounds: null, argoStation: null,
+        scopedPaths: { visual: '', schema: '', argo: '', extremes: '', forecast: '' },
+        activeTimeIndex: 0, activeDepthIndex: 0, focusRunId:'', featuredRunId: '', featuredFigureUrl: '', featuredPdfUrl: '',
+        featuredCaption: '', mapOverlayUrl: '', mapOverlayBounds: null, mapOverlayMeta: null,
+        displayedPlot: null, dataSelection: null, forecastSelection: null, dataMapPath: '', workspaceFiles: [], discoveredFloats: [] };
+    }
     if (Object.hasOwn(clean, 'scopedPaths') && clean.scopedPaths && typeof clean.scopedPaths === 'object') {
       const merged = { ...context.scopedPaths };
       for (const slot of ['visual', 'schema', 'argo', 'extremes', 'forecast']) {
@@ -82,10 +95,6 @@ export function createContextStore(initialCwd = '') {
       clean.activeTimeIndex ??= 0;
       clean.activeDepthIndex ??= 0;
     }
-    if (Object.hasOwn(clean, 'bbox') && (!Array.isArray(clean.bbox) || clean.bbox.length !== 4 ||
-      !clean.bbox.every(Number.isFinite) || clean.bbox[0] >= clean.bbox[2] ||
-      clean.bbox[1] >= clean.bbox[3] || clean.bbox[0] < -180 || clean.bbox[2] > 360 ||
-      clean.bbox[1] < -90 || clean.bbox[3] > 90)) throw new Error('Invalid study bounds.');
     context = {
       ...context,
       ...clean,
@@ -103,12 +112,20 @@ export function createContextStore(initialCwd = '') {
 
     if (source === 'agent' && !context.followAgent) return get();
     if (runEntry?.cwd) patch.cwd = runEntry.cwd;
-    if (action === 'sample' && result.summary?.primary_path) {
+    if (['backtest', 'falcon_reuse', 'xihe_archive','xihe_personal'].includes(result.summary?.mode)) {
+      if (source === 'agent') patch.activeTab = 'forecast';
+      return update(patch, source);
+    }
+    if (result.summary?.kind === 'monthly_sst') {
+      patch.activePath = result.summary.primary_path;
+    } else if (action === 'sample' && result.summary?.primary_path) {
       patch.activePath = result.summary.primary_path;
     } else if ((action === 'forecast' || action === 'download' || action === 'float' || action === 'subset') && result.artifacts?.dataset_nc) {
       patch.activePath = result.artifacts.dataset_nc;
+    } else if (action === 'inspect' && result.summary?.mode === 'directory') {
+      return update(patch, source);
     } else if (action === 'inspect') {
-      patch.inspectMeta = result;
+      patch.inspectMeta = result.metadata ? result : null;
       if (result.summary?.path) patch.activePath = result.summary.path;
       const vars = result.metadata?.variables?.filter(v => !String(v.name).toUpperCase().endsWith('_QC')) || [];
       if (vars.length > 0 && !vars.some(v => v.name === context.activeVariable)) {
@@ -149,7 +166,7 @@ export function createContextStore(initialCwd = '') {
     }
     if (args.variable) patch.activeVariable = args.variable;
     if (action === 'plot') {
-      patch.plotKind = args.kind || 'map';
+      patch.plotKind = args.kind === 'monthly_sst' ? 'map' : args.kind || 'map';
       patch.activeTimeIndex = args.time_index ?? 0;
       patch.activeDepthIndex = args.depth_index ?? 0;
     }
@@ -208,6 +225,13 @@ export function createContextStore(initialCwd = '') {
       `- Map Layers: basemap=${context.basemap}, NASA_MUR_SST=${context.nasaSstEnabled ? `ON (${context.nasaSstDate})` : 'OFF'}`,
     ];
     lines.push(`- Studio view: ${context.activeTab} / ${context.activeTab === 'visual' ? context.plotKind : context.activeSubLab}`);
+    if (context.activeTab === 'data') {
+      if (context.dataSelection) lines.push('- Requested acquisition (not downloaded coverage): ' + JSON.stringify(context.dataSelection).slice(0,400));
+      if (context.dataMapPath) lines.push('- Dataset displayed on map: ' + JSON.stringify(context.dataMapPath));
+    }
+    if (context.activeTab === 'forecast' && context.forecastSelection) {
+      lines.push('- Forecast controls (initial grid and hindcast are distinct): ' + JSON.stringify(context.forecastSelection).slice(0,800));
+    }
     if (context.cwd) lines.push(`- Canonical Workspace Root: ${context.cwd}`);
     if (context.activePath) lines.push(`- Active Dataset in Studio: ${context.activePath}`);
     const slotEntries = Object.entries(context.scopedPaths || {}).filter(([, p]) => Boolean(p));
@@ -223,7 +247,9 @@ export function createContextStore(initialCwd = '') {
       const varNames = (meta.variables || []).map(v => `${v.name}${v.units ? ` [${v.units}]` : ''}`).slice(0, 8).join(', ');
       lines.push(`- Inspected CF Metadata: geometry=${meta.grid_geometry}, vertical=${meta.vertical_coordinate?.kind || 'surface'}, calendar=${meta.calendar || 'standard'}, variables=[${varNames}]`);
     }
-    if (context.featuredCaption) {
+    if (context.activeTab === 'visual' && context.displayedPlot && context.displayedPlot.file === context.scopedPaths.visual) {
+      lines.push('- Displayed plot runs and pending control changes: ' + JSON.stringify(context.displayedPlot).slice(0,650));
+    } else if (context.featuredCaption && context.featuredRunId) {
       lines.push(`- Current Figure on Stage: ${context.featuredCaption}${context.featuredRunId ? ` (${context.featuredRunId})` : ''}`);
     }
     if (Array.isArray(context.workspaceFiles) && context.workspaceFiles.length > 0) {
@@ -234,11 +260,9 @@ export function createContextStore(initialCwd = '') {
       lines.push(`- Workspace NetCDF Files (${context.workspaceFiles.length}): ${filesSummary}`);
     }
     const ogpt = getPublicOceanGptConfig();
-    if (ogpt.configured) {
-      lines.push(`- OceanGPT Service Mode: OceanGPT Key active (${ogpt.keyPreview}; cloud_forecast_backend=${ogpt.forecastBackendReady ? 'connected' : 'pending_launch'})`);
-    } else {
-      lines.push('- OceanGPT Service Mode: Free BYOK Local (using DSH model; local analysis, plotting & public NOAA/Argo downloads are unlimited; cloud XiHe forecast service requires an OceanGPT Key once enabled)');
-    }
+    lines.push('- OceanGPT Service Mode: ' + (ogpt.verified
+      ? (ogpt.provider === 'oceangraph' ? 'verified direct OceanGraph, knowledge=' : 'verified gateway, knowledge=') + ogpt.knowledgeReady + ', models=' + JSON.stringify(ogpt.models)
+      : 'local index, public literature search and historical OceanBench XiHe available. No verified managed gateway.'));
     lines.push('- Collaboration rule: Reuse this active workspace, active dataset, and active ROI unless the user explicitly asks to switch; you can call ocean_studio_focus to update the Ocean Studio map/tab/dataset live for the user.');
     return lines.join('\n');
   }

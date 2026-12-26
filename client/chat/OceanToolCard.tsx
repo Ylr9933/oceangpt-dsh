@@ -3,7 +3,7 @@ import { ExternalLink, Pin } from 'lucide-react';
 import { oceanApi, openStudioTab } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
 import { t, useLocale } from '../i18n';
-import { getStudioState, subscribeStudio, togglePinRun } from '../state/studioStore';
+import { getStudioState, patchStudio, subscribeStudio, togglePinRun } from '../state/studioStore';
 import { formatSummaryChips, formatToolTitle } from '../utils/formatters';
 
 interface ToolCardProps {
@@ -62,6 +62,7 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string }> = {
   code: { tab: 'research' },
   run_code: { tab: 'research' },
   forecast: { tab: 'visual' },
+  research: { tab: 'research' },
   report: { tab: 'research' },
 };
 
@@ -104,7 +105,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
     );
   }
 
-  const figUrl = card.artifactUrls?.figure_png || card.artifactUrls?.ts_figure_png || '';
+  const figUrl = card.artifactUrls?.figure_png || card.artifactUrls?.ts_figure_png || card.artifactUrls?.sst_png || card.artifactUrls?.macro_png || '';
   const pdfUrl = card.artifactUrls?.figure_pdf || card.artifactUrls?.ts_figure_pdf || '';
   const overlayUrl = card.artifactUrls?.overlay_png || '';
   const sb = card.summary?.spatial_bounds;
@@ -121,11 +122,17 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       setPinError(error.message);
     }
   }
-  const title = card.humanTitle || formatToolTitle(toolName, card.action, card.summary, locale);
+  const title = card.summary?.research ? card.summary.title : card.humanTitle || formatToolTitle(toolName, card.action, card.summary, locale);
+  const studyWarnings = (card.warnings || []).map((warning:string) => {
+    if (warning.startsWith('Historical XiHe CPU inference,')) return t('agent.cpuNote');
+    if (warning.startsWith('Archived model forecast,')) return t('agent.archiveNote');
+    if (warning.startsWith('Approximate Baltic mask.')) return t('falcon.mask') + ' ' + t('falcon.weighted') + ' 59.5\u00b0N';
+    return warning;
+  });
   const chips = formatSummaryChips(card.action, card.summary, locale);
 
   function openInStudio() {
-    const dest = SUBLAB_BY_ACTION[card.action] || { tab: 'observatory' };
+    const dest = card.action === 'forecast' && !card.runId ? {tab:'forecast'} : SUBLAB_BY_ACTION[card.action] || { tab: 'observatory' };
     openStudioTab(ctx, {
       ...dest,
       action: card.action,
@@ -172,6 +179,26 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
         </div>
       </div>
 
+      {inStudio && card.runId && studio.runs.some(r => r.runId === card.runId) &&
+        <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => {
+          patchStudio({agentRunId:card.runId}, {syncToHost:false});
+          openInStudio();
+        }}>{t('agent.discuss')}</button>}
+      {toolName === 'ocean_study' && <div className="ocean-muted">
+        <strong>{card.summary?.source} &middot; {card.summary?.init_date} {'\u2192'} {card.summary?.target_date}</strong>
+        {card.artifactUrls?.report_html && <div><a href={card.artifactUrls.report_html} target="_blank" rel="noreferrer">{t('agent.brief')}</a></div>}
+        {card.citations?.length > 0 && <details>
+          <summary>{t('agent.linkedEvidence', {count:card.citations.length})}</summary>
+          {card.citations.map((c:any,i:number) => <p key={i}>{c.date} &middot; {c.title}
+            {c.doi && <> &middot; <a target="_blank" rel="noreferrer" href={'https://doi.org/' + c.doi}>{c.doi}</a></>}
+          </p>)}
+        </details>}
+      </div>}
+      {card.summary?.research && <div className="ocean-muted">
+        {card.summary.research.findings?.map((finding:any, i:number) =>
+          <p key={i}>{t(('agent.verdict.' + finding.assessment) as any)} · {finding.statement}</p>)}
+        {card.artifactUrls?.report_html && <a href={card.artifactUrls.report_html} target="_blank" rel="noreferrer">{t('reports.openHtml')}</a>}
+      </div>}
       {pinError && <div className="ocean-error-box">{pinError}</div>}
       {chips.length > 0 && (
         <div className="ocean-row" style={{ gap: 5 }}>
@@ -196,7 +223,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
 
       {Array.isArray(card.warnings) && card.warnings.length > 0 && (
         <div className="ocean-warning-box">
-          {card.warnings.slice(0, 2).map((w: string) => <div key={w}>{w}</div>)}
+          {studyWarnings.slice(0, 2).map((w: string) => <div key={w}>{w}</div>)}
         </div>
       )}
     </div>

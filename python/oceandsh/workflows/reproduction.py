@@ -44,7 +44,7 @@ def _build_experiment_script(
     task = _task_for_metric(metric_key)
     rendered = render_code_pair({"task": task, "path": dataset_path or "ocean_dataset.nc"}, cwd=cwd)
     header = (
-        f'"""Reproducible OceanDSH Experiment Pipeline\n'
+        f'"""Reproducible OceanGPT Experiment Pipeline\n'
         f'Reference: {paper}\n'
         f'Target Metric: {metric_key} (expected={expected}, tol={tolerance}) | ROI: {bbox}\n'
         f'"""\n'
@@ -142,7 +142,7 @@ def run_reproduction(params: dict[str, Any], cwd: str | Path | None = None) -> d
     if mode == "execute":
         from ..engine import dispatch_action
 
-        paper = str(params.get("paper") or "OceanDSH Experimental Pipeline").strip()
+        paper = str(params.get("paper") or "OceanGPT Experimental Pipeline").strip()
         dataset_path = str(params.get("dataset") or params.get("path") or "").strip()
         if not dataset_path:
             raise ValueError("Provide 'dataset' or 'path' to run the experimental reproduction pipeline.")
