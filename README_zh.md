@@ -21,6 +21,14 @@
 
 先准备 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 命令行工具（实测 `0.3.0-rc.3`）、[Node.js](https://nodejs.org/)（建议 24.x，至少 24.22.3，也支持 26.13.1 及以上）、[pnpm](https://pnpm.io/installation) 和 Python 3.11–3.13。安装了 [uv](https://docs.astral.sh/uv/) 也可以由它准备 Python。
 
+### 从 DSH 添加插件
+
+1. 在 [GitHub 发行页](https://github.com/Ylr9933/oceangpt-dsh/releases/latest) 下载以 `.tgz` 结尾的插件包，保留压缩格式。
+2. 打开 DSH 的 **插件 → 添加插件**，粘贴下载文件的完整本地路径，点击 **安装 → 立即启用**。
+3. 在可写工作区新建标准会话，点击输入框上方的 **OceanGPT 海洋助手**。首次使用时，点击 **一键配置环境** 下载科学计算依赖。
+
+### 用 ZIP 安装器安装
+
 1. [下载预编译安装包](https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip)，完整解压到一个可写、准备长期保留的文件夹。更新前先关闭 DSH。
 2. **Windows** 双击解压后的 `install.cmd`。**macOS 或 Linux** 在解压后的 `oceangpt-dsh` 目录中打开终端，运行 `sh install.sh`。
 3. 安装器会联网下载科学计算依赖，创建独立 Python 环境，注册插件并检查配置。看到 **Ready** 后运行 `dsh web`。在可写工作区新建标准会话，点击输入框上方的 **OceanGPT 海洋助手**。

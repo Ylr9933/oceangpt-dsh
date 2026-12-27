@@ -18,11 +18,17 @@ OceanGPT adds a marine science workbench to your **standard DSH conversation**. 
 
 ## Quick start
 
-Use the [prebuilt ZIP](https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip) for the DSH **web** profile. The first installation downloads Python dependencies. The bundle includes the compiled workbench.
-
 **Before installing** · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) CLI (tested with `0.3.0-rc.3`) · [Node.js](https://nodejs.org/) `^24.22.3 || >=26.13.1` · [pnpm](https://pnpm.io/installation) · Python 3.11–3.13 or [uv](https://docs.astral.sh/uv/).
 
-1. Extract the entire ZIP to a writable folder you plan to keep. Close DSH before updating.
+### Add the plugin in DSH
+
+1. Download the `.tgz` file from the [latest GitHub release](https://github.com/Ylr9933/oceangpt-dsh/releases/latest). Keep it compressed.
+2. Open **Plugins → Add plugin** in DSH. Paste the full local path to the downloaded file, click **Install**, then **Enable now**.
+3. Start a standard conversation in a writable workspace. Click **OceanGPT** above the input box and choose **One-Click Setup** to download the Python dependencies.
+
+### Use the ZIP installer for the web profile
+
+1. Download the [prebuilt ZIP](https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip) and extract it to a writable folder you plan to keep. Close DSH before updating.
 2. **Windows** — double-click `install.cmd`. **macOS or Linux** — open the extracted `oceangpt-dsh` folder in a terminal and run `sh install.sh`.
 3. Wait for **Ready**, then run `dsh web`. Start a standard conversation in a writable workspace and click **OceanGPT** above the input box. The workbench opens beside the conversation.
 
