@@ -2,8 +2,9 @@
   <h1>OceanGPT 海洋工作台</h1>
   <p>在 DeepSeek Harness 的同一段对话里选海区、画海图、核查数据和文献。</p>
   <p>
-    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip"><strong>下载安装包</strong></a> ·
-    <a href="#install">一键安装</a> ·
+    <a href="#install"><strong>在 DSH 中安装</strong></a> ·
+    <a href="https://www.npmjs.com/package/oceangpt-dsh">npm</a> ·
+    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip">下载 ZIP</a> ·
     <a href="#first-map">画第一张图</a> ·
     <a href="./README.md">English</a>
   </p>
@@ -23,9 +24,11 @@
 
 ### 从 DSH 添加插件
 
-1. 在 [GitHub 发行页](https://github.com/Ylr9933/oceangpt-dsh/releases/latest) 下载以 `.tgz` 结尾的插件包，保留压缩格式。
-2. 打开 DSH 的 **插件 → 添加插件**，粘贴下载文件的完整本地路径，点击 **安装 → 立即启用**。
+1. 在 DSH 中打开 **插件 → 添加插件**，输入 `oceangpt-dsh`。
+2. 点击 **安装**，完成后选择 **立即启用**。
 3. 在可写工作区新建标准会话，点击输入框上方的 **OceanGPT 海洋助手**。首次使用时，点击 **一键配置环境** 下载科学计算依赖。
+
+如果镜像源找不到包，在添加插件窗口将 **安装源** 切换为 **npm 官方源** 再试。也可以从 [GitHub 发行页](https://github.com/Ylr9933/oceangpt-dsh/releases/latest) 下载 `.tgz` 文件，无需解压，在第 1 步粘贴文件的完整本地路径。
 
 ### 用 ZIP 安装器安装
 
@@ -36,7 +39,7 @@
 默认安装到 DSH 的 `web` 配置。DSH 会链接这个目录，请保留解压文件夹。[查看发行文件和 SHA-256 校验值](https://github.com/Ylr9933/oceangpt-dsh/releases/latest)
 
 <details>
-<summary>在 DSH 内添加、从源码安装、更新和卸载</summary>
+<summary>从本地目录或源码安装、更新和卸载</summary>
 
 - **在 DSH 内添加**　如果你的版本支持本地插件，在「插件 → 添加插件」里选择含有 `package.json` 的解压目录。启用插件并重启 DSH，打开海洋工作台，选择下载源并点击「一键配置环境」。安装过程中可以展开日志。
 - **从源码安装**　以下命令会额外安装前端构建依赖并编译界面。
@@ -47,7 +50,8 @@ cd oceangpt-dsh
 npm run install:plugin
 ```
 
-- **更新**　将新版完整解压到新目录，重新运行安装器。确认重启后可以出图，再处理旧目录。安装器会替换当前配置中旧的 `oceandsh` 插件注册，保留工作区记录、配置路径和 Python 导入名。
+- **在 DSH 内更新**　如果按包名或 `.tgz` 文件安装，先在「插件」中卸载旧版，再按上面的步骤输入 `oceangpt-dsh` 安装新版。打开海洋助手后，若提示需要配置，点击「一键配置环境」。
+- **用 ZIP 更新**　将新版完整解压到新目录，重新运行安装器。确认重启后可以出图，再处理旧目录。安装器会替换当前配置中旧的 `oceandsh` 插件注册，保留工作区记录、配置路径和 Python 导入名。
 - **卸载**　运行 `dsh plugin --profile web remove oceangpt-dsh`，重启 DSH。工作区成果和 `~/.oceangpt` 中的个人设置会保留。
 
 </details>

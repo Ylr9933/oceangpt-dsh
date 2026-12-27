@@ -2,8 +2,9 @@
   <h1>OceanGPT for DeepSeek Harness</h1>
   <p>Choose a region, map the ocean, and ask about the evidence behind a result.</p>
   <p>
-    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip"><strong>Download installer</strong></a> ·
-    <a href="#quick-start">Quick start</a> ·
+    <a href="#quick-start"><strong>Install in DSH</strong></a> ·
+    <a href="https://www.npmjs.com/package/oceangpt-dsh">npm</a> ·
+    <a href="https://github.com/Ylr9933/oceangpt-dsh/releases/latest/download/oceangpt-dsh.zip">Download ZIP</a> ·
     <a href="#first-map">First map</a> ·
     <a href="./README_zh.md" lang="zh-Hans">&#31616;&#20307;&#20013;&#25991;</a>
   </p>
@@ -22,9 +23,11 @@ OceanGPT adds a marine science workbench to your **standard DSH conversation**. 
 
 ### Add the plugin in DSH
 
-1. Download the `.tgz` file from the [latest GitHub release](https://github.com/Ylr9933/oceangpt-dsh/releases/latest). Keep it compressed.
-2. Open **Plugins → Add plugin** in DSH. Paste the full local path to the downloaded file, click **Install**, then **Enable now**.
+1. In DSH, open **Plugins → Add plugin** and enter `oceangpt-dsh`.
+2. Click **Install**, then **Enable now**.
 3. Start a standard conversation in a writable workspace. Click **OceanGPT** above the input box and choose **One-Click Setup** to download the Python dependencies.
+
+If the mirror cannot find the package, select **Official npm registry** in the dialog and try again. You can also download the `.tgz` file from the [latest GitHub release](https://github.com/Ylr9933/oceangpt-dsh/releases/latest) and paste its full local path in step 1. Keep the file compressed.
 
 ### Use the ZIP installer for the web profile
 
@@ -35,7 +38,7 @@ OceanGPT adds a marine science workbench to your **standard DSH conversation**. 
 The installer creates an isolated Python environment, registers the folder, and checks that DSH includes the plugin. Keep the folder in place while it is linked. [Release files and checksums](https://github.com/Ylr9933/oceangpt-dsh/releases/latest)
 
 <details>
-<summary>Already in DSH, installing from source, or updating?</summary>
+<summary>Local folders, source installs, updates and removal</summary>
 
 - **Local folder** — in a DSH installation that supports local plugins, open **Plugins → Add plugin** and select the extracted folder containing `package.json`. Enable it and reopen DSH. In OceanGPT, choose a package index and click **One-Click Setup**. You can expand the installation log.
 - **From source** — clone this repository and run the following in the checkout. The installer builds the frontend with npm before setting up Python and registering the plugin.
@@ -46,7 +49,8 @@ cd oceangpt-dsh
 npm run install:plugin
 ```
 
-- **Update** — extract a fresh ZIP into a new folder, run its installer and restart DSH. Check the new installation before removing an old folder. When the installer finds the previous `oceandsh` plugin in this profile it replaces that registration. Python imports, saved workspace records and existing configuration paths remain compatible.
+- **Update in DSH** — if you installed by package name or from a `.tgz` file, uninstall the previous version in **Plugins**, then add `oceangpt-dsh` by name as described above. Run **One-Click Setup** again if prompted.
+- **Update with the ZIP** — extract a fresh ZIP into a new folder, run its installer and restart DSH. Check the new installation before removing an old folder. When the installer finds the previous `oceandsh` plugin in this profile it replaces that registration. Python imports, saved workspace records and existing configuration paths remain compatible.
 - **Remove** — run `dsh plugin --profile web remove oceangpt-dsh`, then restart DSH. The workspace and any settings in `~/.oceangpt` remain on disk.
 
 </details>
